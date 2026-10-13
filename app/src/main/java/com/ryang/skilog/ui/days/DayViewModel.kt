@@ -1,0 +1,61 @@
+package com.ryang.skilog.ui.days
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.ryang.skilog.AppContainer
+import com.ryang.skilog.core.Mountain
+import com.ryang.skilog.core.SegmentType
+import com.ryang.skilog.core.SegmenterConfig
+import com.ryang.skilog.core.Track
+import com.ryang.skilog.data.db.SegmentEntity
+import com.ryang.skilog.data.db.SessionEntity
+import com.ryang.skilog.data.settings.AppSettings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class DayViewModel(private val c: AppContainer, val id: String) : ViewModel() {
+    val session: StateFlow<SessionEntity?> = c.sessions.observe(id).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val segments: StateFlow<List<SegmentEntity>> = c.sessions.observeSegments(id).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val settings: StateFlow<AppSettings> = c.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    /** Null until the GPS points are read from the database. */
+    val track = MutableStateFlow<Track?>(null)
+    val trackMissing = MutableStateFlow(false)
+    val busy = MutableStateFlow(false)
+    val message = MutableStateFlow<String?>(null)
+
+    init {
+        viewModelScope.launch {
+            val t = c.sessions.loadTrack(id)
+            track.value = t
+            trackMissing.value = t == null
+        }
+    }
+
+    private suspend fun config() = SegmenterConfig.forSensitivity(c.settings.current().sensitivity)
+
+    fun saveDetails(title: String, notes: String, rating: Int, conditions: String) = viewModelScope.launch {
+        c.sessions.updateDetails(id, title, notes, rating, conditions)
+    }
+
+    fun setMountain(m: Mountain?) = viewModelScope.launch { c.sessions.setMountain(id, m, manual = true) }
+
+    fun reanalyze() = viewModelScope.launch {
+        busy.value = true
+        val a = c.sessions.reanalyze(id, config())
+        busy.value = false
+        message.value = if (a == null) "Couldn't re-analyse this day." else "Found ${a.stats.runCount} runs and ${a.stats.liftCount} lifts."
+    }
+
+    fun changeType(segmentId: Long, type: SegmentType) = viewModelScope.launch {
+        if (!c.sessions.changeSegmentType(segmentId, type, config())) message.value = "That stretch is too short to change."
+    }
+
+    fun delete(onDone: () -> Unit) = viewModelScope.launch {
+        c.sessions.delete(id)
+        onDone()
+    }
+}

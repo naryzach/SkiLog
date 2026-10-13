@@ -1,0 +1,66 @@
+package com.ryang.skilog.tracking
+
+import com.ryang.skilog.core.Activity
+import com.ryang.skilog.core.UnitSystem
+import com.ryang.skilog.core.Units
+import com.ryang.skilog.data.settings.Sport
+
+data class NotificationContent(
+    val title: String,
+    /** The collapsed second line. */
+    val text: String,
+    /** Shown when the notification is expanded. */
+    val bigText: String,
+    /** Where it fits: the mountain. */
+    val subText: String,
+    /** A few characters for a status-bar chip on phones that promote ongoing notifications. */
+    val chip: String,
+)
+
+/** The words on the ongoing notification, kept free of Android types so they can be tested. */
+object NotificationText {
+
+    fun runs(n: Int) = if (n == 1) "1 run" else "$n runs"
+    fun lifts(n: Int) = if (n == 1) "1 lift" else "$n lifts"
+
+    fun activityLabel(a: Activity, sport: Sport): String = when {
+        a == Activity.SKIING && sport == Sport.SNOWBOARD -> "Riding"
+        else -> a.label
+    }
+
+    fun compose(s: LiveState, u: UnitSystem): NotificationContent {
+        val st = s.stats
+        val runText = if (st.runCount == 0) "No runs yet" else runs(st.runCount)
+        val summary = "${Units.distance(st.distanceM, u)} · ${Units.height(st.verticalM, u)} vertical"
+        val top = if (st.topSpeed > 0) "top ${Units.speed(st.topSpeed, u)}" else "no top speed yet"
+        val now = buildString {
+            append("Now ${Units.speed(s.speedMps, u)}")
+            if (!s.altM.isNaN()) append(" · ${Units.height(s.altM, u)}")
+        }
+        val sub = s.mountainName
+        return when (s.status) {
+            TrackStatus.IDLE -> NotificationContent("Starting SkiLog…", "Getting ready to track", "Getting ready to track your day.", sub, "…")
+            TrackStatus.FINISHING -> NotificationContent("Saving your day…", runText, "Working out your runs and lifts and saving the day.", sub, "Saving")
+            TrackStatus.WAITING_FOR_GPS -> NotificationContent(
+                title = "Looking for GPS…", text = if (st.runCount > 0) "$runText so far · $summary" else "Step outside for a clear view of the sky",
+                bigText = "Waiting for a good GPS fix. It usually takes under a minute outdoors.", subText = sub, chip = "GPS…",
+            )
+            TrackStatus.PAUSED -> NotificationContent(
+                title = "Paused · $runText", text = summary,
+                bigText = "$summary\n$runText · ${lifts(st.liftCount)} · $top\nTracking is paused to save battery.", subText = sub, chip = "Paused",
+            )
+            TrackStatus.INTERRUPTED -> NotificationContent(
+                title = "Recording was interrupted", text = "Tap to resume or save your day",
+                bigText = "SkiLog was closed while recording. Open it to resume or save the day.", subText = sub, chip = "Resume",
+            )
+            else -> NotificationContent(
+                title = "${activityLabel(s.activity, s.sport)} · $runText", text = summary,
+                bigText = "$summary\n${runs(st.runCount)} · ${lifts(st.liftCount)} · $top\n$now", subText = sub,
+                chip = if (st.runCount == 0) "0 runs" else runs(st.runCount),
+            )
+        }
+    }
+
+    fun savedTitle(runCount: Int, mountain: String): String =
+        if (mountain.isBlank()) "Day saved · ${runs(runCount)}" else "$mountain saved · ${runs(runCount)}"
+}

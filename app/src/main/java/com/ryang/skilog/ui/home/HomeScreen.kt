@@ -1,0 +1,398 @@
+package com.ryang.skilog.ui.home
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DownhillSkiing
+import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.GpsNotFixed
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ryang.skilog.core.Activity
+import com.ryang.skilog.core.Analytics
+import com.ryang.skilog.core.Mountain
+import com.ryang.skilog.core.Units
+import com.ryang.skilog.data.Library
+import com.ryang.skilog.data.settings.AppSettings
+import com.ryang.skilog.tracking.LiveState
+import com.ryang.skilog.tracking.NotificationText
+import com.ryang.skilog.tracking.TrackStatus
+import com.ryang.skilog.tracking.TrackingController
+import com.ryang.skilog.ui.components.AppCard
+import com.ryang.skilog.ui.components.ConfirmDialog
+import com.ryang.skilog.ui.components.Fmt
+import com.ryang.skilog.ui.components.Pill
+import com.ryang.skilog.ui.components.SectionTitle
+import com.ryang.skilog.ui.components.StatGrid
+import com.ryang.skilog.ui.components.StatTile
+import com.ryang.skilog.ui.components.container
+import com.ryang.skilog.ui.days.DayRow
+import com.ryang.skilog.ui.theme.extra
+import kotlinx.coroutines.delay
+import java.time.LocalDate
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(onOpenDay: (String) -> Unit, onOpenSettings: () -> Unit, onOpenDays: () -> Unit) {
+    val c = container()
+    val live by c.tracking.state.collectAsStateWithLifecycle()
+    val library by c.library.collectAsStateWithLifecycle()
+    val settings = library?.settings ?: AppSettings()
+    val context = LocalContext.current
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("SkiLog", fontWeight = FontWeight.Bold) },
+                actions = { IconButton(onOpenSettings) { Icon(Icons.Filled.Settings, "Settings") } },
+            )
+        },
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            when {
+                live.status == TrackStatus.INTERRUPTED -> InterruptedView(live, settings)
+                live.isActive || live.status == TrackStatus.FINISHING -> LiveView(live, settings)
+                else -> IdleView(library, settings, onOpenDay, onOpenDays)
+            }
+        }
+    }
+    // keep the screen awake while recording, if the person asked for that
+    val activity = context as? android.app.Activity
+    LaunchedEffect(live.isActive, settings.keepScreenOn) {
+        val window = activity?.window ?: return@LaunchedEffect
+        if (live.isActive && settings.keepScreenOn) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+}
+
+// =================================================================================================
+// idle
+// =================================================================================================
+
+@Composable
+private fun IdleView(library: Library?, settings: AppSettings, onOpenDay: (String) -> Unit, onOpenDays: () -> Unit) {
+    val context = LocalContext.current
+    val c = container()
+    var hasLocation by remember { mutableStateOf(hasFineLocation(context)) }
+    var approximateOnly by remember { mutableStateOf(!hasFineLocation(context) && hasCoarseLocation(context)) }
+    var nearby by remember { mutableStateOf<Mountain?>(null) }
+
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { TrackingController.start(context) }
+    fun startWithNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else TrackingController.start(context)
+    }
+    val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        hasLocation = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        approximateOnly = !hasLocation && result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (hasLocation) startWithNotifications()
+    }
+
+    // "You're at Crystal Mountain" from the phone's last known position, if it is near one
+    LaunchedEffect(hasLocation) {
+        if (!hasLocation) return@LaunchedEffect
+        val last = lastKnown(context) ?: return@LaunchedEffect
+        val catalog = c.mountains.catalog()
+        nearby = catalog.nearest(last.first, last.second) ?: catalog.closest(last.first, last.second, 1, 25_000.0).firstOrNull()?.first
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        // ---- start -----------------------------------------------------------------------------------------
+        AppCard(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(24.dp)) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Filled.DownhillSkiing, null, Modifier.size(30.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text("Ready to ${settings.sport.noun}?", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+                val here = nearby
+                Text(
+                    if (here != null) "You're near ${here.name}." else "Start when you reach the mountain. Runs, lifts and your mountain are worked out for you.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                )
+                Button(
+                    onClick = { if (hasLocation) startWithNotifications() else locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(56.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Icon(Icons.Filled.PlayArrow, null); Text("Start tracking", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
+                }
+                if (approximateOnly) Text(
+                    "Only approximate location is allowed. SkiLog needs precise location to find runs and lifts: allow it in the phone's app settings.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+
+        if (library == null) return@Column
+        val days = library.days
+        // ---- season ----------------------------------------------------------------------------------------
+        val season = library.currentSeason
+        val totals = Analytics.totals(library.daysIn(season))
+        SectionTitle("${season.label} season")
+        val u = settings.units
+        StatGrid(
+            listOf(
+                { m -> StatTile("Days", "${totals.days}", m) },
+                { m -> StatTile("Runs", "${totals.runs}", m) },
+                { m -> StatTile("Vertical", Units.height(totals.verticalM, u), m) },
+                { m -> StatTile("Distance", Units.distance(totals.distanceM, u), m) },
+            ),
+        )
+        if (settings.goalVerticalM > 0) GoalBar("Vertical goal", totals.verticalM / settings.goalVerticalM, "${Units.height(totals.verticalM, u)} of ${Units.height(settings.goalVerticalM, u)}")
+        if (settings.goalDays > 0) GoalBar("Days goal", totals.days.toDouble() / settings.goalDays, "${totals.days} of ${settings.goalDays} days")
+
+        // ---- recent days -------------------------------------------------------------------------------------
+        SectionTitle("Recent days")
+        if (days.isEmpty()) {
+            AppCard {
+                Column(Modifier.padding(16.dp)) {
+                    Text("No days yet", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Tap Start tracking when you get to the mountain, and put the phone in your pocket. Or bring in a ski day you recorded with another app from Settings > Import & export.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+            val sessions = library.sessions.take(3)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                sessions.forEach { DayRow(it, settings, onClick = { onOpenDay(it.id) }) }
+            }
+            if (library.sessions.size > 3) TextButton(onOpenDays, Modifier.align(Alignment.End)) { Text("All ${library.sessions.size} days") }
+        }
+        androidx.compose.foundation.layout.Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun GoalBar(title: String, fraction: Double, caption: String) {
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Row {
+            Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            Text(caption, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        LinearProgressIndicator(
+            progress = { fraction.coerceIn(0.0, 1.0).toFloat() },
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(8.dp),
+            color = if (fraction >= 1.0) MaterialTheme.extra.good else MaterialTheme.colorScheme.primary,
+            strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+        )
+    }
+}
+
+private fun hasFineLocation(c: Context) = ContextCompat.checkSelfPermission(c, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+private fun hasCoarseLocation(c: Context) = ContextCompat.checkSelfPermission(c, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+@SuppressLint("MissingPermission")
+private fun lastKnown(context: Context): Pair<Double, Double>? {
+    val lm = context.getSystemService(LocationManager::class.java) ?: return null
+    return try {
+        listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+            .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .maxByOrNull { it.time }?.let { it.latitude to it.longitude }
+    } catch (_: SecurityException) { null }
+}
+
+// =================================================================================================
+// interrupted
+// =================================================================================================
+
+@Composable
+private fun InterruptedView(live: LiveState, settings: AppSettings) {
+    val context = LocalContext.current
+    val u = settings.units
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        AppCard(color = MaterialTheme.colorScheme.tertiaryContainer) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Warning, null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                    Text("Your last day was interrupted", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                }
+                Text(
+                    "SkiLog was closed while it was recording, but everything up to ${Fmt.time(live.lastFixAt)} was kept: ${NotificationText.runs(live.stats.runCount)}, " +
+                        "${Units.distance(live.stats.distanceM, u)} and ${Units.height(live.stats.verticalM, u)} of vertical so far.",
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+                Button({ TrackingController.resumeInterrupted(context) }, Modifier.fillMaxWidth()) { Text("Carry on recording") }
+                OutlinedButton({ TrackingController.saveInterrupted(context) }, Modifier.fillMaxWidth()) { Text("Save the day as it is") }
+            }
+        }
+        Text(
+            "Tip: to stop Android closing the app while you ski, allow SkiLog to run in the background (Settings > Keep tracking reliable).",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+// =================================================================================================
+// live
+// =================================================================================================
+
+@Composable
+private fun LiveView(live: LiveState, settings: AppSettings) {
+    val context = LocalContext.current
+    val u = settings.units
+    val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(1000) } }
+    var confirmStop by remember { mutableStateOf(false) }
+    val st = live.stats
+    val finishing = live.status == TrackStatus.FINISHING
+    val paused = live.status == TrackStatus.PAUSED
+    val waiting = live.status == TrackStatus.WAITING_FOR_GPS
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // ---- status ------------------------------------------------------------------------------------------
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val label = when {
+                finishing -> "Saving…"
+                paused -> "Paused"
+                waiting -> "Looking for GPS…"
+                else -> NotificationText.activityLabel(live.activity, live.sport)
+            }
+            val color = when {
+                paused || waiting || finishing -> MaterialTheme.colorScheme.outline
+                live.activity == Activity.SKIING -> MaterialTheme.extra.run
+                live.activity == Activity.LIFT -> MaterialTheme.extra.lift
+                live.activity == Activity.CLIMBING -> MaterialTheme.extra.climb
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Pill(label, color)
+            GpsChip(live, now)
+            Box(Modifier.weight(1f))
+            Text(Units.clock(live.elapsedMs(now)), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold)
+        }
+        if (live.mountainName.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Place, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(" ${live.mountainName}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (finishing) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+        // ---- speed --------------------------------------------------------------------------------------------
+        AppCard(shape = RoundedCornerShape(24.dp)) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                val speed = if (paused || waiting) 0.0 else live.speedMps
+                Text(Units.num(Units.speedValue(speed, u), 0), style = MaterialTheme.typography.displayLarge.copy(fontSize = 96.sp, lineHeight = 100.sp, fontFeatureSettings = "tnum"), fontWeight = FontWeight.Black)
+                Text(Units.speedLabel(u), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!live.altM.isNaN()) Text("Altitude ${Units.height(live.altM, u)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+
+        live.message?.let {
+            AppCard(color = MaterialTheme.colorScheme.errorContainer) {
+                Text(it, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+
+        // ---- numbers ------------------------------------------------------------------------------------------
+        StatGrid(
+            listOf(
+                { m -> StatTile("Runs", "${st.runCount}", m, accent = MaterialTheme.extra.run) },
+                { m -> StatTile("Vertical", Units.height(st.verticalM, u), m) },
+                { m -> StatTile("Distance", Units.distance(st.distanceM, u), m) },
+                { m -> StatTile("Top speed", if (st.topSpeed > 0) Units.speed(st.topSpeed, u) else "–", m) },
+                { m -> StatTile("Lifts", "${st.liftCount}", m, accent = MaterialTheme.extra.lift) },
+                { m -> StatTile("Avg run speed", if (st.avgSpeed > 0) Units.speed(st.avgSpeed, u) else "–", m) },
+            ),
+        )
+        live.lastRun?.let { r ->
+            AppCard {
+                Column(Modifier.padding(14.dp)) {
+                    Text("Last run", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "${Units.height(r.verticalM, u)} down · ${Units.distanceShort(r.distanceM, u)} · ${Units.duration(r.durationMs)}",
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    )
+                    Text("Top ${Units.speed(r.maxSpeed, u)} · average ${Units.speed(r.avgSpeed, u)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        // ---- controls ------------------------------------------------------------------------------------------
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            OutlinedButton(
+                onClick = { if (paused) TrackingController.resume(context) else TrackingController.pause(context) },
+                enabled = !finishing, modifier = Modifier.weight(1f).height(54.dp), shape = RoundedCornerShape(16.dp),
+            ) {
+                Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, null); Text(if (paused) "Resume" else "Pause", Modifier.padding(start = 6.dp))
+            }
+            Button(
+                onClick = { confirmStop = true }, enabled = !finishing, modifier = Modifier.weight(1f).height(54.dp), shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+            ) {
+                Icon(Icons.Filled.Stop, null); Text("Stop", Modifier.padding(start = 6.dp))
+            }
+        }
+        Text(
+            "You can lock the phone and put it in your pocket. SkiLog keeps recording and the notification shows your runs.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
+    }
+
+    if (confirmStop) ConfirmDialog(
+        "Finish this day?", "SkiLog will work out your runs and lifts and save the day. This can't be resumed afterwards.",
+        "Finish and save", { TrackingController.stop(context) }, { confirmStop = false },
+    )
+}
+
+@Composable
+private fun GpsChip(live: LiveState, now: Long) {
+    val age = if (live.lastFixAt == 0L) Long.MAX_VALUE else now - live.lastFixAt
+    val stale = live.status == TrackStatus.RECORDING && age > 15_000
+    val icon = if (live.status == TrackStatus.RECORDING && !stale) Icons.Filled.GpsFixed else Icons.Filled.GpsNotFixed
+    val color = if (stale) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(18.dp), tint = color)
+        if (!live.accuracyM.isNaN() && live.status == TrackStatus.RECORDING) Text(" ±${live.accuracyM.toInt()} m", style = MaterialTheme.typography.labelMedium, color = color)
+        else if (stale) Text(" no signal", style = MaterialTheme.typography.labelMedium, color = color)
+    }
+}

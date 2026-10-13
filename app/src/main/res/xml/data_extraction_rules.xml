@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cloud backup / device transfer: keep workout data, drop the Keystore-bound credential store
+     (its key does not survive a restore, so restoring it would only produce undecryptable junk). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="secrets.xml" />
+        <exclude domain="sharedpref" path="secrets_key.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="secrets.xml" />
+        <exclude domain="sharedpref" path="secrets_key.xml" />
+    </device-transfer>
+</data-extraction-rules>
