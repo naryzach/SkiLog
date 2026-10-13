@@ -103,6 +103,20 @@ fun SettingsScreen(onBack: () -> Unit, onOpenBackup: () -> Unit, onOpenData: () 
                 }
             }
 
+            // ---- fast laps ----------------------------------------------------------------------------------------------
+            SectionTitle("Fast laps")
+            AppCard {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    SwitchRow("Start timing when I move", s.lapAutoStart, "After you tap Fast lap, the clock starts the moment you set off. Off: it starts as soon as you tap.") { scope.launch { c.settings.setLapAutoStart(it) } }
+                    HorizontalDivider()
+                    SwitchRow("Stop timing when I stop", s.lapAutoEnd, "The lap ends when you come to a stop. Off: end it yourself from the screen or the notification.") { scope.launch { c.settings.setLapAutoEnd(it) } }
+                    HorizontalDivider()
+                    SwitchRow("Vibrate for start and finish", s.lapVibrate, "Handy with the phone in a pocket: a buzz when you're ready, when timing starts and when it ends.") { scope.launch { c.settings.setLapVibrate(it) } }
+                    HorizontalDivider()
+                    SwitchRow("Record G-force and satellites", s.lapSensors, "Uses the motion sensor and GPS satellite count during a fast lap, so each lap shows its peak G-force and signal quality. Uses a little more battery.") { scope.launch { c.settings.setLapSensors(it) } }
+                }
+            }
+
             // ---- keep tracking reliable ----------------------------------------------------------------------
             SectionTitle("Keep tracking reliable")
             AppCard {

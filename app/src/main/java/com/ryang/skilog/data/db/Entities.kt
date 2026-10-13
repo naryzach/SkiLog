@@ -5,7 +5,9 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.ryang.skilog.core.CourseLap
 import com.ryang.skilog.core.DayStat
+import com.ryang.skilog.core.LapStats
 import com.ryang.skilog.core.Mountain
 import com.ryang.skilog.core.Segment
 import com.ryang.skilog.core.SegmentType
@@ -148,7 +150,10 @@ class TrackBlobEntity(
     @ColumnInfo(typeAffinity = ColumnInfo.BLOB) val data: ByteArray,
 )
 
-/** Points of the day being recorded right now, saved as they arrive so a crash or a killed app loses almost nothing. */
+/**
+ * Points of the day being recorded right now, saved as they arrive so a crash or a killed app loses almost nothing.
+ * Anything the phone did not report is null (SQLite stores NaN as NULL, so the columns must allow it).
+ */
 @Entity(
     tableName = "live_points",
     foreignKeys = [ForeignKey(SessionEntity::class, ["id"], ["sessionId"], onDelete = ForeignKey.CASCADE)],
@@ -160,10 +165,61 @@ class LivePointEntity(
     val t: Long,
     val lat: Double,
     val lon: Double,
-    val alt: Double,
-    val speed: Double,
-    val acc: Float,
+    val alt: Double?,
+    val speed: Double?,
+    val acc: Float?,
+    val bearing: Float? = null,
+    val gForce: Float? = null,
+    val sats: Int? = null,
 )
+
+/** A fast lap: a timed run recorded in the high-detail mode. Its GPS points live in the day's track. */
+@Serializable
+@Entity(
+    tableName = "laps",
+    foreignKeys = [ForeignKey(SessionEntity::class, ["id"], ["sessionId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("sessionId")],
+)
+data class LapEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sessionId: String,
+    /** Position among the day's laps, from 0. */
+    val idx: Int,
+    val name: String = "",
+    val startTime: Long,
+    val endTime: Long,
+    val distanceM: Double,
+    val verticalM: Double,
+    val avgSpeed: Double,
+    val topSpeed: Double,
+    val avgSlopeDeg: Double,
+    val maxSlopeDeg: Double,
+    val maxG: Double? = null,
+    val fixHz: Double = 0.0,
+    val minSats: Int = -1,
+    val startLat: Double,
+    val startLon: Double,
+    val endLat: Double,
+    val endLon: Double,
+    val startAlt: Double,
+    val endAlt: Double,
+    /** "t25;t50;t75;t100" in milliseconds from the start. */
+    val splits: String = "",
+) {
+    val durationMs: Long get() = endTime - startTime
+    val splitsMs: List<Long> get() = splits.split(';').mapNotNull { it.toLongOrNull() }
+
+    fun toCourseLap() = CourseLap(id, startTime, durationMs, startLat, startLon, endLat, endLon, verticalM)
+
+    companion object {
+        fun from(sessionId: String, index: Int, s: LapStats, name: String = "") = LapEntity(
+            sessionId = sessionId, idx = index, name = name, startTime = s.startTime, endTime = s.endTime, distanceM = s.distanceM,
+            verticalM = s.verticalM, avgSpeed = s.avgSpeed, topSpeed = s.topSpeed, avgSlopeDeg = s.avgSlopeDeg, maxSlopeDeg = s.maxSlopeDeg,
+            maxG = s.maxG, fixHz = s.fixHz, minSats = s.minSats, startLat = s.startLat, startLon = s.startLon, endLat = s.endLat, endLon = s.endLon,
+            startAlt = s.startAlt, endAlt = s.endAlt, splits = s.splitsMs.joinToString(";"),
+        )
+    }
+}
 
 /** A mountain the person added, or one found through OpenStreetMap and remembered for next time. */
 @Serializable

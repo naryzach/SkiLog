@@ -12,6 +12,7 @@ import com.ryang.skilog.core.TrackCodec
 import com.ryang.skilog.core.UnitSystem
 import com.ryang.skilog.core.Units
 import com.ryang.skilog.data.db.AppDatabase
+import com.ryang.skilog.data.db.LapEntity
 import com.ryang.skilog.data.db.SegmentEntity
 import com.ryang.skilog.data.db.SessionEntity
 import com.ryang.skilog.data.db.TrackBlobEntity
@@ -62,6 +63,7 @@ internal data class BackupData(
     val sessions: List<SessionEntity> = emptyList(),
     val segments: List<SegmentEntity> = emptyList(),
     val mountains: List<UserMountainEntity> = emptyList(),
+    val laps: List<LapEntity> = emptyList(),
     val settings: Map<String, String> = emptyMap(),
 )
 
@@ -86,6 +88,7 @@ class DataManager(
             sessions = finished,
             segments = db.segmentDao().all().filter { it.sessionId in ids }.map { it.copy(id = 0) },
             mountains = db.mountainDao().all(),
+            laps = db.lapDao().all().filter { it.sessionId in ids }.map { it.copy(id = 0) },
             settings = settings.snapshot(),
         )
         ZipOutputStream(out.buffered()).use { zip ->
@@ -129,14 +132,16 @@ class DataManager(
                 }
                 val existing = db.sessionDao().ids().toSet()
                 val segmentsBySession = data.segments.groupBy { it.sessionId }
+                val lapsBySession = data.laps.groupBy { it.sessionId }
                 for (s in data.sessions) {
                     if (s.id in existing) { skipped++; continue }
                     val entry = zip.getEntry("tracks/${s.id}.skt")
                     val bytes = entry?.let { e -> if (e.size in 0..MAX_TRACK_BYTES) zip.getInputStream(e).readBytes() else null }
                     if (bytes == null || !TrackCodec.isTrack(bytes)) { warnings += "${s.displayTitle} (${s.date}) has no GPS points in the backup and was skipped."; skipped++; continue }
-                    db.sessionDao().upsert(s)
+                    sessions.save(s)
                     db.trackDao().putBlob(TrackBlobEntity(s.id, bytes))
                     db.segmentDao().insertAll(segmentsBySession[s.id].orEmpty().map { it.copy(id = 0) })
+                    db.lapDao().insertAll(lapsBySession[s.id].orEmpty().map { it.copy(id = 0) })
                     added++
                 }
                 for (m in data.mountains) db.mountainDao().upsert(m)
@@ -321,6 +326,14 @@ class DataManager(
         Gpx.write(track, "${s.displayTitle} ${s.date}", out)
     }
 
+    /** Just the stretch of the track for one fast lap (with everything recorded for it: direction, G-force, satellites). */
+    suspend fun writeLapGpx(lapId: Long, out: OutputStream) = withContext(Dispatchers.IO) {
+        val lap = db.lapDao().get(lapId) ?: throw ImportException("That lap no longer exists.")
+        val day = sessions.get(lap.sessionId) ?: throw ImportException("That lap's day no longer exists.")
+        val track = sessions.loadAnyTrack(lap.sessionId) ?: throw ImportException("This day has no GPS points to export.")
+        Gpx.write(track.trimmedTo(lap.startTime, lap.endTime), "${lap.name.ifBlank { "Fast lap ${lap.idx + 1}" }} ${day.date}", out)
+    }
+
     /** One GPX per day, in a zip. */
     suspend fun writeAllGpxZip(out: OutputStream) = withContext(Dispatchers.IO) {
         val all = db.sessionDao().all().filter { it.isFinished }
@@ -374,6 +387,25 @@ class DataManager(
                     Units.speedValue(g.avgSpeed, u).f(1), Units.speedValue(g.maxSpeed, u).f(1), g.avgSlopeDeg.f(1), g.maxSlopeDeg.f(1),
                 ))
             }
+        }
+        w.flush()
+    }
+
+    suspend fun writeLapsCsv(out: OutputStream, u: UnitSystem) = withContext(Dispatchers.IO) {
+        val w = out.bufferedWriter(Charsets.UTF_8)
+        val speed = Units.speedLabel(u); val dist = Units.distanceLabel(u); val h = Units.heightLabel(u)
+        w.write(row("Date", "Mountain", "Lap", "Name", "Start", "Time (s)", "Distance ($dist)", "Vertical ($h)", "Average speed ($speed)", "Top speed ($speed)",
+            "Average slope (deg)", "Steepest pitch (deg)", "Peak G", "GPS fixes per second", "Fewest satellites", "25% (s)", "50% (s)", "75% (s)"))
+        val byId = db.sessionDao().all().associateBy { it.id }
+        for (lap in db.lapDao().all().sortedBy { it.startTime }) {
+            val day = byId[lap.sessionId] ?: continue
+            val sp = lap.splitsMs
+            w.write(row(
+                day.date, day.mountainName, lap.idx + 1, lap.name, iso(lap.startTime), (lap.durationMs / 1000.0).f(2), Units.distanceValue(lap.distanceM, u).f(3),
+                Units.heightValue(lap.verticalM, u).f(0), Units.speedValue(lap.avgSpeed, u).f(1), Units.speedValue(lap.topSpeed, u).f(1), lap.avgSlopeDeg.f(1),
+                lap.maxSlopeDeg.f(1), lap.maxG?.f(2).orEmpty(), lap.fixHz.f(1), if (lap.minSats > 0) lap.minSats else "",
+                sp.getOrNull(0)?.let { (it / 1000.0).f(2) }.orEmpty(), sp.getOrNull(1)?.let { (it / 1000.0).f(2) }.orEmpty(), sp.getOrNull(2)?.let { (it / 1000.0).f(2) }.orEmpty(),
+            ))
         }
         w.flush()
     }

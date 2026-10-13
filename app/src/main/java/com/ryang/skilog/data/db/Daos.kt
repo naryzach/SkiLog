@@ -30,8 +30,12 @@ interface SessionDao {
     @Query("SELECT COUNT(*) FROM sessions WHERE startTime BETWEEN :from AND :to AND endTime IS NOT NULL")
     suspend fun countStartingBetween(from: Long, to: Long): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(session: SessionEntity)
+    /**
+     * Adds the day, or does nothing (-1) when it already exists. Not REPLACE: that deletes the old row first, and deleting a day
+     * deletes its laps, segments and points with it.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(session: SessionEntity): Long
 
     @Update
     suspend fun update(session: SessionEntity)
@@ -107,4 +111,34 @@ interface MountainDao {
 
     @Query("DELETE FROM user_mountains")
     suspend fun deleteAll()
+}
+
+@Dao
+interface LapDao {
+    @Query("SELECT * FROM laps ORDER BY startTime DESC")
+    fun observeAll(): Flow<List<LapEntity>>
+
+    @Query("SELECT * FROM laps WHERE sessionId = :sessionId ORDER BY idx")
+    suspend fun listFor(sessionId: String): List<LapEntity>
+
+    @Query("SELECT * FROM laps")
+    suspend fun all(): List<LapEntity>
+
+    @Query("SELECT * FROM laps WHERE id = :id")
+    suspend fun get(id: Long): LapEntity?
+
+    @Query("SELECT COUNT(*) FROM laps WHERE sessionId = :sessionId")
+    suspend fun countFor(sessionId: String): Int
+
+    @Insert
+    suspend fun insert(lap: LapEntity): Long
+
+    @Insert
+    suspend fun insertAll(laps: List<LapEntity>)
+
+    @Query("UPDATE laps SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("DELETE FROM laps WHERE id = :id")
+    suspend fun delete(id: Long)
 }

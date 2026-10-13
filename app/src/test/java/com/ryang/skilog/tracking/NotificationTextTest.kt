@@ -60,6 +60,30 @@ class NotificationTextTest {
         assertEquals("Recording was interrupted", NotificationText.compose(state(TrackStatus.INTERRUPTED), UnitSystem.IMPERIAL).title)
     }
 
+    @Test fun fastLapReady() = us {
+        val c = NotificationText.compose(state().copy(lap = LapLive(phase = LapPhase.ARMED)), UnitSystem.IMPERIAL)
+        assertEquals("Fast lap · ready", c.title)
+        assertEquals("Ready", c.chip)
+        assertTrue(c.bigText.contains("The day so far"))
+    }
+
+    @Test fun fastLapTimingShowsSpeedDistanceAndG() = us {
+        val lap = LapLive(phase = LapPhase.ACTIVE, startTime = 5_000, speedMps = 20.0, topSpeedMps = 24.0, distanceM = 805.0, maxG = 1.84)
+        val c = NotificationText.compose(state().copy(lap = lap), UnitSystem.IMPERIAL)
+        assertEquals("Fast lap · timing", c.title)
+        assertEquals("45 mph · top 54 mph", c.text)
+        assertTrue(c.bigText.contains("0.50 mi so far · peak 1.8 g"))
+        // without a motion sensor reading there is no G in the text
+        val noG = NotificationText.compose(state().copy(lap = lap.copy(maxG = Double.NaN)), UnitSystem.METRIC)
+        assertTrue(noG.bigText.contains("0.81 km so far"))
+        assertTrue(!noG.bigText.contains(" g"))
+    }
+
+    @Test fun fastLapIsIgnoredWhilePaused() = us {
+        val c = NotificationText.compose(state(TrackStatus.PAUSED).copy(lap = LapLive(phase = LapPhase.ACTIVE)), UnitSystem.IMPERIAL)
+        assertEquals("Paused · 7 runs", c.title)
+    }
+
     @Test fun savedTitle() {
         assertEquals("Crystal Mountain saved · 7 runs", NotificationText.savedTitle(7, "Crystal Mountain"))
         assertEquals("Day saved · 1 run", NotificationText.savedTitle(1, ""))

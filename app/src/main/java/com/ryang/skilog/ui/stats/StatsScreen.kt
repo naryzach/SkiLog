@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,7 +65,7 @@ private data class Filter(val season: Season?, val mountain: String?)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StatsScreen(onOpenDay: (String) -> Unit, onOpenMountain: (String) -> Unit) {
+fun StatsScreen(onOpenDay: (String) -> Unit, onOpenMountain: (String) -> Unit, onOpenLaps: () -> Unit) {
     val c = container()
     val library by c.library.collectAsStateWithLifecycle()
     Scaffold(topBar = { TopAppBar(title = { Text("Stats") }) }) { padding ->
@@ -75,13 +76,13 @@ fun StatsScreen(onOpenDay: (String) -> Unit, onOpenMountain: (String) -> Unit) {
                 EmptyState(Icons.Filled.BarChart, "Nothing to analyse yet", "Once you've recorded or imported a ski day, your seasons, mountains and records show up here.")
                 return@Box
             }
-            StatsContent(lib, onOpenDay, onOpenMountain)
+            StatsContent(lib, onOpenDay, onOpenMountain, onOpenLaps)
         }
     }
 }
 
 @Composable
-private fun StatsContent(lib: Library, onOpenDay: (String) -> Unit, onOpenMountain: (String) -> Unit) {
+private fun StatsContent(lib: Library, onOpenDay: (String) -> Unit, onOpenMountain: (String) -> Unit, onOpenLaps: () -> Unit) {
     val u = lib.settings.units
     var seasonKey by remember { mutableStateOf<Int?>(if (lib.seasons.contains(lib.currentSeason)) lib.currentSeason.startYear else lib.seasons.firstOrNull()?.startYear) }
     var mountain by remember { mutableStateOf<String?>(null) }
@@ -179,6 +180,20 @@ private fun StatsContent(lib: Library, onOpenDay: (String) -> Unit, onOpenMounta
                         }
                         if (i < fastest.lastIndex) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
                     }
+                }
+            }
+        }
+
+        // ---- fast laps -------------------------------------------------------------------------------------
+        if (lib.laps.isNotEmpty()) {
+            SectionTitle("Fast laps")
+            AppCard(onClick = onOpenLaps) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${Fmt.count(lib.laps.size, "lap")} on ${Fmt.count(lib.courses.size, "course")}", fontWeight = FontWeight.Medium)
+                        Text("Best times, splits and how each lap compares", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.Filled.Timer, null, tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }

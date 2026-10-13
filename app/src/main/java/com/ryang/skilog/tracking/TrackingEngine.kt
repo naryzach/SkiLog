@@ -7,6 +7,8 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import com.ryang.skilog.core.Activity
+import com.ryang.skilog.core.Geo
+import com.ryang.skilog.core.Laps
 import com.ryang.skilog.core.Analysis
 import com.ryang.skilog.core.Mountain
 import com.ryang.skilog.core.MountainCatalog
@@ -17,6 +19,7 @@ import com.ryang.skilog.core.SegmenterConfig
 import com.ryang.skilog.core.SessionStats
 import com.ryang.skilog.core.Track
 import com.ryang.skilog.core.TrackBuilder
+import com.ryang.skilog.data.db.LapEntity
 import com.ryang.skilog.data.db.LivePointEntity
 import com.ryang.skilog.data.db.SessionEntity
 import com.ryang.skilog.data.net.OverpassClient
@@ -35,9 +38,34 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.ZoneId
+import kotlin.math.max
+import kotlin.math.sqrt
 import java.util.UUID
 
 enum class TrackStatus { IDLE, WAITING_FOR_GPS, RECORDING, PAUSED, INTERRUPTED, FINISHING }
+
+enum class LapPhase { NONE, ARMED, ACTIVE }
+
+/** The fast-lap part of the live state: waiting to go, timing, and the numbers so far. */
+data class LapLive(
+    val phase: LapPhase = LapPhase.NONE,
+    val armedAt: Long = 0L,
+    /** When the running lap began (epoch ms). */
+    val startTime: Long = 0L,
+    val speedMps: Double = 0.0,
+    val topSpeedMps: Double = 0.0,
+    val distanceM: Double = 0.0,
+    /** Peak G so far in this lap, NaN when the motion sensor isn't being recorded. */
+    val maxG: Double = Double.NaN,
+    /** GPS fixes per second the phone is really delivering. */
+    val fixHz: Double = 0.0,
+    val satellites: Int = -1,
+    /** The newest lap saved this day, so the screen can show how it went (0: none). */
+    val lastLapId: Long = 0L,
+    val lastLapAt: Long = 0L,
+    val lapsThisDay: Int = 0,
+    val message: String? = null,
+)
 
 /** Everything the live screen and the notification show. */
 data class LiveState(
@@ -60,7 +88,11 @@ data class LiveState(
     val stopArmedUntil: Long = 0L,
     val hasBarometer: Boolean = false,
     val message: String? = null,
+    val lap: LapLive = LapLive(),
 ) {
+    /** Fast-lap mode: the GPS and sensors run at full detail while this is true. */
+    val isFastMode: Boolean get() = lap.phase != LapPhase.NONE
+
     val isActive: Boolean get() = status == TrackStatus.WAITING_FOR_GPS || status == TrackStatus.RECORDING || status == TrackStatus.PAUSED
 
     /** Time spent actually recording (the clock stops while paused). */
@@ -119,6 +151,14 @@ class TrackingEngine(
     private var autoStopSent = false
     private var batteryAtStart = -1
 
+    // fast laps
+    private var detector = LapDetector()
+    private var lapIndex = 0
+    private val recentFixes = ArrayList<Triple<Long, Double, Double>>()
+    private val fixTimes = ArrayList<Long>()
+    @Volatile private var peakG = 0f
+    @Volatile private var satellites = -1
+
     @Volatile private var pressure = Float.NaN
     @Volatile private var pressureAt = 0L
 
@@ -146,6 +186,9 @@ class TrackingEngine(
         lastAnalysisAt = 0L
         lastMountainTryAt = 0L
         batteryAtStart = batteryPercent
+        detector = LapDetector()
+        lapIndex = 0
+        recentFixes.clear(); fixTimes.clear()
         val now = clock()
         val s = SessionEntity(
             id = UUID.randomUUID().toString(), startTime = now, endTime = null, zoneId = ZoneId.systemDefault().id,
@@ -178,8 +221,9 @@ class TrackingEngine(
     fun pause() = handler.post {
         val st = _state.value
         if (st.status != TrackStatus.RECORDING && st.status != TrackStatus.WAITING_FOR_GPS) return@post
+        closeLap()
         flushPending(force = true)
-        publish(st.copy(status = TrackStatus.PAUSED, pausedAt = clock(), stopArmedUntil = 0L))
+        publish(_state.value.copy(status = TrackStatus.PAUSED, pausedAt = clock(), stopArmedUntil = 0L))
     }
 
     fun resume() = handler.post {
@@ -200,6 +244,116 @@ class TrackingEngine(
     /** A problem or hint for the live screen (location switched off, ...). Null clears it. */
     fun reportMessage(text: String?) { handler.post { if (_state.value.status != TrackStatus.IDLE) publish(_state.value.copy(message = text)) } }
 
+    // ---- fast laps -------------------------------------------------------------------------------------
+
+    /** The time to use for something the person just did: the later of the clock and the newest fix (GPS and system time can differ a little). */
+    private fun nowForLap(): Long = max(clock(), builder.lastTime.takeIf { it != Long.MIN_VALUE } ?: 0L)
+
+    /** Get ready for a fast lap: with auto-start, timing begins the moment you set off; otherwise it begins now. */
+    fun armLap() = handler.post {
+        val st = _state.value
+        if (st.status != TrackStatus.RECORDING || st.lap.phase != LapPhase.NONE) return@post
+        detector = LapDetector(settings.lapAutoStart, settings.lapAutoEnd)
+        peakG = 0f
+        recentFixes.clear()
+        val now = nowForLap()
+        val fresh = LapLive(lastLapId = st.lap.lastLapId, lastLapAt = st.lap.lastLapAt, lapsThisDay = lapIndex, satellites = satellites)
+        if (settings.lapAutoStart) {
+            detector.arm(now)
+            publish(st.copy(lap = fresh.copy(phase = LapPhase.ARMED, armedAt = now)))
+        } else {
+            detector.startNow(now)
+            publish(st.copy(lap = fresh.copy(phase = LapPhase.ACTIVE, startTime = now)))
+        }
+    }
+
+    /** Start timing right now instead of waiting for movement. */
+    fun startLapNow() = handler.post {
+        val st = _state.value
+        if (st.lap.phase != LapPhase.ARMED) return@post
+        val now = nowForLap()
+        detector.startNow(now)
+        publish(st.copy(lap = st.lap.copy(phase = LapPhase.ACTIVE, startTime = now)))
+    }
+
+    /** End the lap that is being timed (or cancel one that is only armed). */
+    fun endLap() = handler.post { closeLap() }
+
+    fun cancelLap() = handler.post {
+        val st = _state.value
+        if (st.lap.phase == LapPhase.NONE) return@post
+        detector.cancel()
+        publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE)))
+    }
+
+    /** Ends a timed lap (saving it) or drops an armed one. Engine thread only. */
+    private fun closeLap() {
+        val st = _state.value
+        when (st.lap.phase) {
+            LapPhase.ACTIVE -> detector.finishNow(nowForLap())?.let { finishLap(it.time) }
+            LapPhase.ARMED -> { detector.cancel(); publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE))) }
+            LapPhase.NONE -> {}
+        }
+    }
+
+    private fun handleLapEvent(e: LapDetector.Event) {
+        val st = _state.value
+        when (e) {
+            is LapDetector.Event.Started -> publish(st.copy(lap = st.lap.copy(phase = LapPhase.ACTIVE, startTime = e.time, topSpeedMps = 0.0, distanceM = 0.0, maxG = Double.NaN)))
+            is LapDetector.Event.Ended -> finishLap(e.time)
+            LapDetector.Event.ArmTimedOut -> publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE, message = "Fast lap cancelled: nobody set off.")))
+        }
+    }
+
+    /** Measures the lap from the points recorded so far and saves it with the day. */
+    private fun finishLap(endTime: Long) {
+        val s = session ?: return
+        val st = _state.value
+        val stats = Laps.measure(builder.build(), detector.startedAt, endTime, cfg)
+        if (stats == null) {
+            publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE, message = "That lap was too short to time.")))
+            return
+        }
+        val entity = LapEntity.from(s.id, lapIndex++, stats)
+        publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE, lapsThisDay = lapIndex, lastLapAt = clock(), message = null)))
+        // the lap screen reads the day's points back from the database, so they must be there before the lap is
+        flushPending(force = true)
+        db {
+            val id = sessions.addLap(entity)
+            handler.post { publish(_state.value.copy(lap = _state.value.lap.copy(lastLapId = id))) }
+        }
+    }
+
+    /** Called with every motion-sensor reading while a lap is armed or running (on the engine thread). */
+    fun onAccel(x: Float, y: Float, z: Float) {
+        val g = sqrt(x * x + y * y + z * z) / 9.80665f
+        if (g > peakG) peakG = g
+    }
+
+    fun onSatellites(usedInFix: Int) { satellites = usedInFix }
+
+    /** True once the GPS chip has reported a speed above walking pace: from then on its speed is trusted, zero included. */
+    private var chipReportsSpeed = false
+
+    /** Speed from the position change over the last two seconds: a stand-in when the GPS chip reports no (or a bogus) speed. */
+    private fun displacementSpeed(t: Long, lat: Double, lon: Double): Double {
+        // a position that leaps (the first fix after a gap, say) is not a speed: start measuring afresh from it
+        recentFixes.lastOrNull()?.let { last ->
+            val dt = max(0.1, (t - last.first) / 1000.0)
+            if (Geo.distance(last.second, last.third, lat, lon) / dt > JUMP_MPS) recentFixes.clear()
+        }
+        recentFixes += Triple(t, lat, lon)
+        while (recentFixes.size > 1 && t - recentFixes.first().first > 4_000) recentFixes.removeAt(0)
+        val ref = recentFixes.lastOrNull { t - it.first >= 2_000 } ?: return 0.0
+        return Geo.distance(ref.second, ref.third, lat, lon) / ((t - ref.first) / 1000.0)
+    }
+
+    private fun fixRate(t: Long): Double {
+        fixTimes += t
+        while (fixTimes.size > 12) fixTimes.removeAt(0)
+        return if (fixTimes.size < 3) 0.0 else (fixTimes.size - 1) / ((fixTimes.last() - fixTimes.first()) / 1000.0).coerceAtLeast(0.1)
+    }
+
     fun onPressure(hPa: Float) {
         pressure = hPa
         pressureAt = SystemClock.elapsedRealtime()
@@ -219,16 +373,27 @@ class TrackingEngine(
         val vAcc = if (l.hasVerticalAccuracy()) l.verticalAccuracyMeters else Float.NaN
         val fresh = SystemClock.elapsedRealtime() - pressureAt < 5_000
         val alt = fuser.fuse(l.time, if (fresh) pressure else Float.NaN, gpsAlt, vAcc)
-        addFix(l.time, l.latitude, l.longitude, alt, if (l.hasSpeed()) l.speed.toDouble() else Double.NaN, acc)
+        addFix(l.time, l.latitude, l.longitude, alt, if (l.hasSpeed()) l.speed.toDouble() else Double.NaN, acc, if (l.hasBearing()) l.bearing else Float.NaN)
     }
 
     /** Test seam and the shared tail of [onLocation]. */
-    internal fun addFix(time: Long, lat: Double, lon: Double, alt: Double, speed: Double, acc: Float) {
+    internal fun addFix(time: Long, lat: Double, lon: Double, alt: Double, speed: Double, acc: Float, bearing: Float = Float.NaN) {
         val s = session ?: return
+        // in fast-lap mode every point also carries direction, G-force and satellites
+        val lapMode = _state.value.lap.phase != LapPhase.NONE
+        val detail = lapMode && settings.lapSensors
+        val g = if (detail && peakG > 0f) peakG else Float.NaN
+        if (detail) peakG = 0f
+        val sats = if (detail) satellites else -1
+        val brg = if (lapMode) bearing else Float.NaN
         val before = builder.size
-        builder.add(time, lat, lon, alt, speed, acc)
+        builder.add(time, lat, lon, alt, speed, acc, brg, g, sats)
         if (builder.size == before) return
-        pending += LivePointEntity(sessionId = s.id, t = time, lat = lat, lon = lon, alt = alt, speed = speed, acc = acc)
+        pending += LivePointEntity(
+            sessionId = s.id, t = time, lat = lat, lon = lon,
+            alt = alt.takeUnless { it.isNaN() }, speed = speed.takeUnless { it.isNaN() }, acc = acc.takeUnless { it.isNaN() },
+            bearing = brg.takeUnless { it.isNaN() }, gForce = g.takeUnless { it.isNaN() }, sats = sats.takeIf { it >= 0 },
+        )
         var st = _state.value
         if (st.status == TrackStatus.WAITING_FOR_GPS && (acc.isNaN() || acc <= 30f)) st = st.copy(status = TrackStatus.RECORDING)
         // the speed shown comes from the analysis (it can tell a believable GPS speed from a bogus one), so it is not set here
@@ -236,11 +401,42 @@ class TrackingEngine(
         _state.value = st
         flushPending(force = false)
         trackMountain(lat, lon)
+
+        val rate = fixRate(time)
+        if (lapMode) lapTick(time, lat, lon, speed, g, rate)
         val now = clock()
         if (builder.size < 20 || now - lastAnalysisAt >= ANALYSIS_EVERY_MS) {
             lastAnalysisAt = now
             analyzeNow(time)
         }
+    }
+
+    /** Feeds the lap detector and updates the live lap numbers. */
+    private fun lapTick(t: Long, lat: Double, lon: Double, doppler: Double, g: Float, rate: Double) {
+        // trust the GPS chip's speed when it gives one; fall back to movement over two seconds when it is missing or reads zero
+        val fromPositions = displacementSpeed(t, lat, lon)
+        // Once the chip has shown it reports a real speed, a zero from it means "stopped" (the two-second position baseline would
+        // only make a stop look slower than it was). Until then a zero can mean the chip gives no speed at all.
+        if (!doppler.isNaN() && doppler > 1.0) chipReportsSpeed = true
+        val v = (if (!doppler.isNaN() && (doppler > 0.3 || chipReportsSpeed)) doppler else fromPositions).coerceIn(0.0, 80.0)
+        detector.onSample(t, v)?.let { handleLapEvent(it) }
+        val st = _state.value
+        val lap = st.lap
+        if (lap.phase == LapPhase.NONE) return
+        var top = lap.topSpeedMps
+        var dist = lap.distanceM
+        var peak = lap.maxG
+        if (lap.phase == LapPhase.ACTIVE) {
+            top = max(top, v.coerceAtMost(JUMP_MPS))
+            // distance from the positions themselves (the speed figure is only as good as the chip's Doppler), ignoring leaps
+            recentFixes.dropLast(1).lastOrNull()?.let { prev ->
+                val dt = (t - prev.first) / 1000.0
+                val step = Geo.distance(prev.second, prev.third, lat, lon)
+                if (dt in 0.0..5.0 && step <= JUMP_MPS * max(dt, 0.1)) dist += step
+            }
+            if (!g.isNaN()) peak = if (peak.isNaN()) g.toDouble() else max(peak, g.toDouble())
+        }
+        _state.value = st.copy(lap = lap.copy(speedMps = v, topSpeedMps = top, distanceM = dist, maxG = peak, fixHz = rate, satellites = satellites))
     }
 
     // ---- live analysis ------------------------------------------------------------------------------
@@ -306,10 +502,11 @@ class TrackingEngine(
         val st = _state.value
         val s = session
         if (s == null || st.status == TrackStatus.IDLE || st.status == TrackStatus.FINISHING) { onDone(FinishResult.Discarded); return@post }
+        closeLap()
         flushPending(force = true)
         var track = builder.build()
         if (trimAfter != null && trimAfter < track.endTime) track = track.trimmedTo(track.startTime, trimAfter)
-        publish(st.copy(status = TrackStatus.FINISHING, stopArmedUntil = 0L))
+        publish(_state.value.copy(status = TrackStatus.FINISHING, stopArmedUntil = 0L))
         val cat = catalog
         scope.launch(Dispatchers.Default) {
             val result = try { save(s, track, cat, batteryPercent) } catch (e: Exception) { FinishResult.Discarded }
@@ -356,7 +553,10 @@ class TrackingEngine(
         val track = sessions.loadLiveTrack(s.id)
         if (track.size < 20) { sessions.delete(s.id); return false }
         val a = Segmenter.analyze(track, SegmenterConfig.forSensitivity(settingsSource().sensitivity))
+        val lapsSoFar = sessions.lapCount(s.id)
         handler.post {
+            lapIndex = lapsSoFar
+            detector = LapDetector()
             session = s
             builder = TrackBuilder.from(track)
             analysis = a
@@ -392,5 +592,8 @@ class TrackingEngine(
     companion object {
         private const val ANALYSIS_EVERY_MS = 2_000L
         private const val FLUSH_EVERY_MS = 10_000L
+
+        /** Nobody on skis moves this fast (216 km/h): a step implying more is a GPS leap, not movement. */
+        private const val JUMP_MPS = 60.0
     }
 }

@@ -7,12 +7,14 @@ import com.ryang.skilog.core.Mountain
 import com.ryang.skilog.core.SegmentType
 import com.ryang.skilog.core.SegmenterConfig
 import com.ryang.skilog.core.Track
+import com.ryang.skilog.data.db.LapEntity
 import com.ryang.skilog.data.db.SegmentEntity
 import com.ryang.skilog.data.db.SessionEntity
 import com.ryang.skilog.data.settings.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -20,6 +22,8 @@ class DayViewModel(private val c: AppContainer, val id: String) : ViewModel() {
     val session: StateFlow<SessionEntity?> = c.sessions.observe(id).stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val segments: StateFlow<List<SegmentEntity>> = c.sessions.observeSegments(id).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val settings: StateFlow<AppSettings> = c.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    val laps: StateFlow<List<LapEntity>> = c.sessions.laps.map { all -> all.filter { it.sessionId == id }.sortedBy { it.startTime } }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Null until the GPS points are read from the database. */
     val track = MutableStateFlow<Track?>(null)

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -79,6 +80,7 @@ import com.ryang.skilog.ui.components.StatGrid
 import com.ryang.skilog.ui.components.StatTile
 import com.ryang.skilog.ui.components.TrackMap
 import com.ryang.skilog.ui.components.appViewModel
+import com.ryang.skilog.ui.laps.LapRow
 import com.ryang.skilog.ui.components.container
 import com.ryang.skilog.ui.mountains.MountainPickerDialog
 import com.ryang.skilog.ui.theme.ExtraColors
@@ -94,13 +96,15 @@ private val CONDITIONS = listOf("Powder", "Packed powder", "Groomed", "Corduroy"
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> Unit) {
+fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> Unit, onOpenLap: (Long) -> Unit) {
     val vm = appViewModel(key = "day-$id") { DayViewModel(it, id) }
     val c = container()
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val session by vm.session.collectAsStateWithLifecycle()
     val segments by vm.segments.collectAsStateWithLifecycle()
+    val laps by vm.laps.collectAsStateWithLifecycle()
+    val library by c.library.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val track by vm.track.collectAsStateWithLifecycle()
     val missing by vm.trackMissing.collectAsStateWithLifecycle()
@@ -262,6 +266,21 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
             val numbered = rows.map { r -> val n = (counters[r.segmentType] ?: 0) + 1; counters[r.segmentType] = n; r to n }
             items(numbered, key = { it.first.id }) { (seg, n) ->
                 SegmentRow(seg, n, u, timeLabel, isSelected = selected == seg.idx, onClick = { selected = if (selected == seg.idx) null else seg.idx }, onChangeType = { vm.changeType(seg.id, it) })
+            }
+            // ---- fast laps -------------------------------------------------------------------------------------------------
+            if (laps.isNotEmpty()) {
+                item { SectionTitle("Fast laps") }
+                itemsIndexed(laps, key = { _, lap -> "lap-${lap.id}" }) { i, lap ->
+                    val course = library?.courseOf(lap.id)
+                    val rank = course?.laps?.indexOfFirst { it.id == lap.id }?.plus(1)
+                    LapRow(
+                        rank = rank?.takeIf { (course?.laps?.size ?: 0) > 1 },
+                        title = "Lap ${i + 1} · ${timeLabel(lap.startTime)}",
+                        subtitle = (course?.name ?: "Fast lap") + " · top ${Units.speed(lap.topSpeed, u)} · ${Units.distanceShort(lap.distanceM, u)}",
+                        timeMs = lap.durationMs, deltaMs = course?.takeIf { it.laps.size > 1 }?.let { lap.durationMs - it.best.durationMs },
+                        onClick = { onOpenLap(lap.id) },
+                    )
+                }
             }
             // ---- notes ---------------------------------------------------------------------------------------------------
             if (s.notes.isNotBlank()) item {

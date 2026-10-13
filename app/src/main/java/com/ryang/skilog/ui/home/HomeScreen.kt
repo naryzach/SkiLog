@@ -63,6 +63,7 @@ import com.ryang.skilog.core.Mountain
 import com.ryang.skilog.core.Units
 import com.ryang.skilog.data.Library
 import com.ryang.skilog.data.settings.AppSettings
+import com.ryang.skilog.tracking.LapPhase
 import com.ryang.skilog.tracking.LiveState
 import com.ryang.skilog.tracking.NotificationText
 import com.ryang.skilog.tracking.TrackStatus
@@ -76,13 +77,14 @@ import com.ryang.skilog.ui.components.StatGrid
 import com.ryang.skilog.ui.components.StatTile
 import com.ryang.skilog.ui.components.container
 import com.ryang.skilog.ui.days.DayRow
+import com.ryang.skilog.ui.laps.LapPanel
 import com.ryang.skilog.ui.theme.extra
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(onOpenDay: (String) -> Unit, onOpenSettings: () -> Unit, onOpenDays: () -> Unit) {
+fun HomeScreen(onOpenDay: (String) -> Unit, onOpenSettings: () -> Unit, onOpenDays: () -> Unit, onOpenLap: (Long) -> Unit) {
     val c = container()
     val live by c.tracking.state.collectAsStateWithLifecycle()
     val library by c.library.collectAsStateWithLifecycle()
@@ -100,7 +102,7 @@ fun HomeScreen(onOpenDay: (String) -> Unit, onOpenSettings: () -> Unit, onOpenDa
         Box(Modifier.padding(padding).fillMaxSize()) {
             when {
                 live.status == TrackStatus.INTERRUPTED -> InterruptedView(live, settings)
-                live.isActive || live.status == TrackStatus.FINISHING -> LiveView(live, settings)
+                live.isActive || live.status == TrackStatus.FINISHING -> LiveView(live, settings, library, onOpenLap)
                 else -> IdleView(library, settings, onOpenDay, onOpenDays)
             }
         }
@@ -279,7 +281,7 @@ private fun InterruptedView(live: LiveState, settings: AppSettings) {
 // =================================================================================================
 
 @Composable
-private fun LiveView(live: LiveState, settings: AppSettings) {
+private fun LiveView(live: LiveState, settings: AppSettings, library: Library?, onOpenLap: (Long) -> Unit) {
     val context = LocalContext.current
     val u = settings.units
     val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(1000) } }
@@ -315,6 +317,9 @@ private fun LiveView(live: LiveState, settings: AppSettings) {
             Text(" ${live.mountainName}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (finishing) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+        // ---- fast lap: the timer takes the top of the screen while one is running ---------------------------------
+        if (live.lap.phase != LapPhase.NONE) LapPanel(live, settings, library, onOpenLap)
 
         // ---- speed --------------------------------------------------------------------------------------------
         AppCard(shape = RoundedCornerShape(24.dp)) {
@@ -355,6 +360,9 @@ private fun LiveView(live: LiveState, settings: AppSettings) {
                 }
             }
         }
+
+        // ---- fast lap button and the last lap ----------------------------------------------------------------
+        if (live.lap.phase == LapPhase.NONE && !finishing && !paused && !waiting) LapPanel(live, settings, library, onOpenLap)
 
         // ---- controls ------------------------------------------------------------------------------------------
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {

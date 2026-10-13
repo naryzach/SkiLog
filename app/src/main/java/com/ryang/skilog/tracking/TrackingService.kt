@@ -14,6 +14,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -21,6 +22,9 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
@@ -31,13 +35,17 @@ import com.ryang.skilog.MainActivity
 import com.ryang.skilog.R
 import com.ryang.skilog.SkiLogApp
 import com.ryang.skilog.core.UnitSystem
+import com.ryang.skilog.data.settings.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executor
 
 /**
  * The foreground service that keeps recording with the screen off and the phone in a pocket. It owns the GPS and
@@ -55,6 +63,19 @@ class TrackingService : Service() {
     private var listening = false
     private var units: UnitSystem = UnitSystem.localeDefault()
     private var started = false
+
+    // fast laps: faster GPS plus the motion sensor and satellite count while a lap is armed or being timed
+    private var appSettings = AppSettings()
+    private var baseIntervalSec = 1
+    private var highRate = false
+    private var lastLapPhase = LapPhase.NONE
+    private var gnssCallback: GnssStatus.Callback? = null
+    private var vibrator: Vibrator? = null
+
+    private val accelListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) { if (event.values.size >= 3) engine.onAccel(event.values[0], event.values[1], event.values[2]) }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(l: Location) { engine.onLocation(l) }
@@ -76,6 +97,7 @@ class TrackingService : Service() {
         engine = container.tracking
         sensors = getSystemService(SensorManager::class.java)
         location = getSystemService(LocationManager::class.java)
+        vibrator = if (Build.VERSION.SDK_INT >= 31) getSystemService(VibratorManager::class.java)?.defaultVibrator else @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
         TrackingNotification.ensureChannels(this)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }
@@ -90,6 +112,10 @@ class TrackingService : Service() {
                 if (engine.state.value.stopArmedUntil > System.currentTimeMillis()) finishDay() else engine.armStop()
             }
             ACTION_STOP_NOW -> finishDay()
+            ACTION_LAP_ARM -> engine.armLap()
+            ACTION_LAP_START -> engine.startLapNow()
+            ACTION_LAP_END -> engine.endLap()
+            ACTION_LAP_CANCEL -> engine.cancelLap()
             ACTION_SAVE_INTERRUPTED -> { startForegroundNow(); finishDay() }
             else -> if (!started) stopSelf()
         }
@@ -113,8 +139,10 @@ class TrackingService : Service() {
         scope?.launch {
             val s = container.settings.current()
             units = s.units
+            appSettings = s
+            baseIntervalSec = s.gpsIntervalSec
             if (resumeInterrupted) engine.resumeInterrupted(s, hasBaro) else engine.begin(s.sport, s, batteryPercent(), hasBaro)
-            startListening(s.gpsIntervalSec)
+            startListening()
             watchState()
         }
     }
@@ -131,18 +159,30 @@ class TrackingService : Service() {
         }
     }
 
-    private fun startListening(intervalSec: Int = 1) {
+    /** Ordinary tracking asks for a fix every [baseIntervalSec]; a fast lap asks for them as fast as the phone can give them. */
+    private fun requestLocation() {
+        runCatching { location?.removeUpdates(locationListener) }
+        val interval = if (highRate) FAST_INTERVAL_MS else baseIntervalSec * 1000L
+        location?.requestLocationUpdates(LocationManager.GPS_PROVIDER, interval, 0f, locationListener, engine.looper)
+    }
+
+    private fun registerPressure() {
+        sensors?.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let {
+            sensors?.registerListener(pressureListener, it, if (highRate) SensorManager.SENSOR_DELAY_GAME else SensorManager.SENSOR_DELAY_NORMAL, Handler(engine.looper))
+        }
+    }
+
+    private fun startListening() {
         if (listening) return
         try {
-            location?.requestLocationUpdates(LocationManager.GPS_PROVIDER, intervalSec * 1000L, 0f, locationListener, engine.looper)
-            sensors?.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let {
-                sensors?.registerListener(pressureListener, it, SensorManager.SENSOR_DELAY_NORMAL, Handler(engine.looper))
-            }
+            requestLocation()
+            registerPressure()
             if (wakeLock == null) {
                 wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SkiLog:tracking").apply { setReferenceCounted(false) }
             }
             wakeLock?.acquire(16 * 3_600_000L)
             listening = true
+            if (highRate) registerFastSensors()
             if (location?.isProviderEnabled(LocationManager.GPS_PROVIDER) == false) engine.reportMessage("Location is turned off. Turn it on to keep tracking.")
         } catch (e: SecurityException) {
             engine.reportMessage("SkiLog needs location permission to track.")
@@ -153,8 +193,81 @@ class TrackingService : Service() {
         if (!listening) return
         runCatching { location?.removeUpdates(locationListener) }
         runCatching { sensors?.unregisterListener(pressureListener) }
+        unregisterFastSensors()
         runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
         listening = false
+    }
+
+    // ---- fast laps -----------------------------------------------------------------------------------------
+
+    /** Full-detail mode on or off: faster GPS and barometer, and (if allowed) the motion sensor and satellite count. */
+    private fun setHighRate(on: Boolean) {
+        if (on == highRate) return
+        highRate = on
+        if (!listening) return
+        try {
+            requestLocation()
+            runCatching { sensors?.unregisterListener(pressureListener) }
+            registerPressure()
+            if (on) registerFastSensors() else unregisterFastSensors()
+        } catch (e: SecurityException) {
+            engine.reportMessage("SkiLog needs location permission to track.")
+        }
+    }
+
+    private fun registerFastSensors() {
+        if (!appSettings.lapSensors) return
+        sensors?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
+            sensors?.registerListener(accelListener, it, 20_000, Handler(engine.looper)) // 50 readings a second
+        }
+        if (gnssCallback == null) {
+            val cb = object : GnssStatus.Callback() {
+                override fun onSatelliteStatusChanged(status: GnssStatus) {
+                    var used = 0
+                    for (i in 0 until status.satelliteCount) if (status.usedInFix(i)) used++
+                    engine.onSatellites(used)
+                }
+            }
+            try {
+                val handler = Handler(engine.looper)
+                if (Build.VERSION.SDK_INT >= 30) location?.registerGnssStatusCallback(Executor { handler.post(it) }, cb)
+                else @Suppress("DEPRECATION") location?.registerGnssStatusCallback(cb, handler)
+                gnssCallback = cb
+            } catch (_: SecurityException) { }
+        }
+    }
+
+    private fun unregisterFastSensors() {
+        runCatching { sensors?.unregisterListener(accelListener) }
+        gnssCallback?.let { cb -> runCatching { location?.unregisterGnssStatusCallback(cb) } }
+        gnssCallback = null
+    }
+
+    /** A buzz you can feel through a pocket: on, off, on ... in milliseconds. */
+    private fun buzz(vararg pattern: Long) {
+        if (!appSettings.lapVibrate) return
+        val v = vibrator ?: return
+        val timings = longArrayOf(0, *pattern)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(timings, -1))
+            else @Suppress("DEPRECATION") v.vibrate(timings, -1)
+        }
+    }
+
+    private fun onLapPhase(phase: LapPhase) {
+        val before = lastLapPhase
+        lastLapPhase = phase
+        setHighRate(phase != LapPhase.NONE)
+        when {
+            phase == LapPhase.ARMED -> buzz(80)
+            phase == LapPhase.ACTIVE && before != LapPhase.ACTIVE -> buzz(350)
+            before == LapPhase.ACTIVE && phase == LapPhase.NONE -> buzz(120, 100, 120)
+            before == LapPhase.ARMED && phase == LapPhase.NONE -> buzz(60)
+        }
+        val st = engine.state.value
+        if (st.status != TrackStatus.IDLE && st.status != TrackStatus.FINISHING) {
+            getSystemService(NotificationManager::class.java).notify(TrackingNotification.ID, TrackingNotification.build(this, st, units))
+        }
     }
 
     private fun finishDay() {
@@ -190,6 +303,8 @@ class TrackingService : Service() {
                     }
                 }
             }
+            // laps change in a blink and need an instant buzz and notification, so they don't wait behind the throttle below
+            launch { engine.state.map { it.lap.phase }.distinctUntilChanged().collect { onLapPhase(it) } }
             var armedJob: Job? = null
             engine.state.collect { st ->
                 if (st.status == TrackStatus.IDLE || st.status == TrackStatus.FINISHING) return@collect
@@ -226,6 +341,13 @@ class TrackingService : Service() {
         const val ACTION_STOP_NOW = "com.ryang.skilog.action.STOP_NOW"
         const val ACTION_RESUME_INTERRUPTED = "com.ryang.skilog.action.RESUME_INTERRUPTED"
         const val ACTION_SAVE_INTERRUPTED = "com.ryang.skilog.action.SAVE_INTERRUPTED"
+        const val ACTION_LAP_ARM = "com.ryang.skilog.action.LAP_ARM"
+        const val ACTION_LAP_START = "com.ryang.skilog.action.LAP_START"
+        const val ACTION_LAP_END = "com.ryang.skilog.action.LAP_END"
+        const val ACTION_LAP_CANCEL = "com.ryang.skilog.action.LAP_CANCEL"
+
+        /** The fastest GPS rate asked for during a fast lap (a phone that can't do 10 a second just gives what it can). */
+        private const val FAST_INTERVAL_MS = 100L
     }
 }
 
@@ -237,6 +359,10 @@ object TrackingController {
     fun pause(context: Context) = launch(context, TrackingService.ACTION_PAUSE)
     fun resume(context: Context) = launch(context, TrackingService.ACTION_RESUME)
     fun stop(context: Context) = launch(context, TrackingService.ACTION_STOP_NOW)
+    fun armLap(context: Context) = launch(context, TrackingService.ACTION_LAP_ARM)
+    fun startLapNow(context: Context) = launch(context, TrackingService.ACTION_LAP_START)
+    fun endLap(context: Context) = launch(context, TrackingService.ACTION_LAP_END)
+    fun cancelLap(context: Context) = launch(context, TrackingService.ACTION_LAP_CANCEL)
 
     private fun launch(context: Context, action: String, foreground: Boolean = false) {
         val intent = Intent(context, TrackingService::class.java).setAction(action)
@@ -301,18 +427,32 @@ object TrackingNotification {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setColor(0xFF1B6FD1.toInt())
+        val stopLabel = if (s.stopArmedUntil > System.currentTimeMillis()) "Tap again to stop" else "Stop"
         when (s.status) {
             TrackStatus.RECORDING, TrackStatus.WAITING_FOR_GPS -> {
-                b.setShowWhen(true).setUsesChronometer(true).setWhen(s.startTime + s.pausedMs)
-                b.addAction(0, "Pause", action(context, TrackingService.ACTION_PAUSE, 1))
-                val armed = s.stopArmedUntil > System.currentTimeMillis()
-                b.addAction(0, if (armed) "Tap again to stop" else "Stop", action(context, TrackingService.ACTION_STOP, 2))
+                when (s.lap.phase) {
+                    LapPhase.ACTIVE -> {
+                        // the clock on the notification is the lap's own while it is being timed
+                        b.setShowWhen(true).setUsesChronometer(true).setWhen(s.lap.startTime)
+                        b.addAction(0, "End lap", action(context, TrackingService.ACTION_LAP_END, 6))
+                    }
+                    LapPhase.ARMED -> {
+                        b.setShowWhen(true).setUsesChronometer(true).setWhen(s.startTime + s.pausedMs)
+                        b.addAction(0, "Start now", action(context, TrackingService.ACTION_LAP_START, 5))
+                        b.addAction(0, "Cancel", action(context, TrackingService.ACTION_LAP_CANCEL, 7))
+                    }
+                    LapPhase.NONE -> {
+                        b.setShowWhen(true).setUsesChronometer(true).setWhen(s.startTime + s.pausedMs)
+                        if (s.status == TrackStatus.RECORDING) b.addAction(0, "Fast lap", action(context, TrackingService.ACTION_LAP_ARM, 4))
+                        b.addAction(0, "Pause", action(context, TrackingService.ACTION_PAUSE, 1))
+                    }
+                }
+                b.addAction(0, stopLabel, action(context, TrackingService.ACTION_STOP, 2))
             }
             TrackStatus.PAUSED -> {
                 b.setShowWhen(false).setUsesChronometer(false)
                 b.addAction(0, "Resume", action(context, TrackingService.ACTION_RESUME, 3))
-                val armed = s.stopArmedUntil > System.currentTimeMillis()
-                b.addAction(0, if (armed) "Tap again to stop" else "Stop", action(context, TrackingService.ACTION_STOP, 2))
+                b.addAction(0, stopLabel, action(context, TrackingService.ACTION_STOP, 2))
             }
             else -> b.setShowWhen(false)
         }

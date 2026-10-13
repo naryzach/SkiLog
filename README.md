@@ -16,6 +16,14 @@ are at. Everything stays on the phone unless you back it up.
   OpenStreetMap for places that aren't listed, and "add a mountain here" for the rest.
 - **Analytics** for a day (map coloured by speed, altitude / speed profile with runs and lifts shaded, every run and lift), a
   season, a mountain (heat map of everywhere you skied) and all time. Records, fastest runs, season comparison, goals.
+- **Fast laps**: tap *Fast lap* (on the Ski screen or in the notification), then ski. Timing starts when you set off and ends when you
+  stop (or start and end it by hand; both are options). While a lap is armed or running SkiLog asks the GPS for its fastest rate
+  (every 100 ms; the screen shows the rate your phone really delivers), reads the motion sensor for G-force, and records
+  heading and satellite count with every fix. The phone buzzes when it is ready, when timing starts and when it ends, so it
+  can stay in a pocket. Each lap gets its time to the hundredth, splits at 25 / 50 / 75 % of the vertical, top and average speed,
+  distance, vertical, slope, steepest pitch, peak G, GPS rate and fewest satellites. Laps that start and finish in the same
+  places are the same **course**: you get a rank, your best, and a comparison of any two laps (speed, time gap, G-force and
+  altitude along the course, plus the line on a map). Laps are in the backup, in a CSV, and as GPX with speed, heading, G and sats.
 - **Import / export**: bring in days from **Ski Tracks** (`.skiz` files) and from any app that exports **GPX** (Strava, Garmin,
   Slopes, Google Earth ...), one file at a time, several at once, a zip of them, or a whole folder (it looks inside sub-folders).
   Runs, lifts and the mountain are worked out for every imported day by SkiLog itself, so imported and recorded days are counted
@@ -55,25 +63,27 @@ gradlew.bat :app:testDebugUnitTest :app:assembleRelease :app:assembleDebug
 
 - `SkiLog.apk` (release, signed with the Android debug key) and `SkiLog-debug.apk` are copies of the last build. The debug build installs
   next to the release one as `com.ryang.skilog.debug`.
-- 107 unit tests: the segmenter (including 180 random simulated days and an accuracy check against a noise-free copy of the same
+- 141 unit tests: the segmenter (including 180 random simulated days and an accuracy check against a noise-free copy of the same
   day), the track codec, GPX, mountain matching against the real bundled list, analytics, units, altitude fusion, the
-  notification wording, auto-stop and the OpenStreetMap lookup.
+  notification wording (including the fast-lap states), auto-stop, the OpenStreetMap lookup, and the fast-lap pieces (timing
+  state machine, lap measuring and course matching, the extended track format).
 - `tools/` has the scripts used for testing: `sim_day.py` makes simulated ski days as GPX, `webdav_server.py` is a tiny NAS
   stand-in, `decode_track.py` reads a track out of the app's database, `build_resorts.py` rebuilds `assets/resorts.tsv` from a Wikidata dump.
 
 ## Layout
 
 ```
-core/       pure Kotlin: Segmenter, Track + codec, Gpx, Mountains, Analytics, Units, Seasons
-data/       Room database (sessions, segments, compressed track blobs, live points), repositories, settings,
+core/       pure Kotlin: Segmenter, Lap (lap measuring, courses), Track + codec, Gpx, Mountains, Analytics, Units, Seasons
+data/       Room database (sessions, segments, laps, compressed track blobs, live points), repositories, settings,
             backup (folder + WebDAV), import / export, OpenStreetMap lookup
 tracking/   TrackingEngine (owns the day being recorded), TrackingService (foreground service + notification),
-            AltitudeFuser, AutoStopPolicy
-ui/         Compose screens: home / live, days, day detail, stats, mountains, settings
+            AltitudeFuser, AutoStopPolicy, LapDetector (when a fast lap starts and ends)
+ui/         Compose screens: home / live, days, day detail, stats, fast laps, mountains, settings
 ```
 
 A day's GPS points are stored as one compact blob (about 5 bytes a fix, so a full day is 50 to 250 KB); backups are the same
-blobs in a zip.
+blobs in a zip. Fast-lap days store a second track format (`SKT2`) that adds heading, G-force and satellite columns; old `SKT1`
+tracks still open.
 
 ## Ski Tracks files
 
@@ -84,5 +94,7 @@ keeps its time zone, rating and sport; its name goes in the notes ("Imported fro
 ## Not verified on a real phone
 
 Everything above was exercised on an emulator with simulated GPS and a simulated barometer. Real GPS, a real barometer and a real
-chairlift are the things to watch on the first outing. HTTPS WebDAV with a self-signed certificate and the folder (Drive etc.)
+chairlift are the things to watch on the first outing. For fast laps in particular: whether your phone really delivers more than one
+GPS fix a second is up to the phone (the app asks for the maximum and shows what it gets), and the vibration patterns and the
+motion sensor's G-force were only seen on the emulator. HTTPS WebDAV with a self-signed certificate and the folder (Drive etc.)
 backup use code carried over from IronLog / Gas Tracker and were not re-run here.

@@ -67,7 +67,17 @@ object Gpx {
             w.write("""      <trkpt lat="${"%.7f".format(Locale.US, track.lat[i])}" lon="${"%.7f".format(Locale.US, track.lon[i])}">""")
             if (!track.alt[i].isNaN()) w.write("<ele>${"%.2f".format(Locale.US, track.alt[i])}</ele>")
             w.write("<time>${Instant.ofEpochMilli(track.t[i])}</time>")
-            if (!track.speed[i].isNaN()) w.write("<extensions><speed>${"%.2f".format(Locale.US, track.speed[i])}</speed></extensions>")
+            val sat = track.sats?.get(i)?.toInt() ?: -1
+            if (sat > 0) w.write("<sat>$sat</sat>")
+            val course = track.bearing?.get(i) ?: Float.NaN
+            val g = track.gForce?.get(i) ?: Float.NaN
+            if (!track.speed[i].isNaN() || !course.isNaN() || !g.isNaN()) {
+                w.write("<extensions>")
+                if (!track.speed[i].isNaN()) w.write("<speed>${"%.2f".format(Locale.US, track.speed[i])}</speed>")
+                if (!course.isNaN()) w.write("<course>${"%.1f".format(Locale.US, course)}</course>")
+                if (!g.isNaN()) w.write("<gforce>${"%.2f".format(Locale.US, g)}</gforce>")
+                w.write("</extensions>")
+            }
             w.write("</trkpt>\n")
         }
         w.write("    </trkseg>\n  </trk>\n</gpx>\n")

@@ -38,6 +38,7 @@ object NotificationText {
             if (!s.altM.isNaN()) append(" · ${Units.height(s.altM, u)}")
         }
         val sub = s.mountainName
+        if (s.status == TrackStatus.RECORDING && s.lap.phase != LapPhase.NONE) return lapContent(s, u, summary, sub)
         return when (s.status) {
             TrackStatus.IDLE -> NotificationContent("Starting SkiLog…", "Getting ready to track", "Getting ready to track your day.", sub, "…")
             TrackStatus.FINISHING -> NotificationContent("Saving your day…", runText, "Working out your runs and lifts and saving the day.", sub, "Saving")
@@ -63,4 +64,24 @@ object NotificationText {
 
     fun savedTitle(runCount: Int, mountain: String): String =
         if (mountain.isBlank()) "Day saved · ${runs(runCount)}" else "$mountain saved · ${runs(runCount)}"
+
+    private fun lapContent(s: LiveState, u: UnitSystem, daySummary: String, sub: String): NotificationContent {
+        val lap = s.lap
+        return if (lap.phase == LapPhase.ARMED) {
+            NotificationContent(
+                title = "Fast lap · ready", text = "Set off when you're ready",
+                bigText = "Timing starts the moment you set off and ends when you stop.\nThe day so far: $daySummary", subText = sub, chip = "Ready",
+            )
+        } else {
+            val now = "${Units.speed(lap.speedMps, u)} · top ${Units.speed(lap.topSpeedMps, u)}"
+            NotificationContent(
+                title = "Fast lap · timing", text = now,
+                bigText = buildString {
+                    append(now); append('\n'); append("${Units.distance(lap.distanceM, u)} so far")
+                    if (!lap.maxG.isNaN()) append(" · peak ${Units.num(lap.maxG, 1)} g")
+                },
+                subText = sub, chip = "Lap",
+            )
+        }
+    }
 }

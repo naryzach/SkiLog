@@ -87,6 +87,7 @@ fun DataScreen(onBack: () -> Unit) {
     val exportGpx = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { export(it, "GPX files") { out -> c.dataManager.writeAllGpxZip(out) } }
     val exportDays = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { export(it, "days as CSV") { out -> c.dataManager.writeDaysCsv(out, settings.units) } }
     val exportRuns = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { export(it, "runs as CSV") { out -> c.dataManager.writeRunsCsv(out, settings.units) } }
+    val exportLaps = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { export(it, "fast laps as CSV") { out -> c.dataManager.writeLapsCsv(out, settings.units) } }
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { pendingImport = it }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? -> if (uri != null) importer.importFolder(uri) }
 
@@ -114,6 +115,9 @@ fun DataScreen(onBack: () -> Unit) {
             }
             ExportCard("Runs and lifts as CSV", "One row per run or lift: time, distance, vertical, speeds and slope. For your own analysis.") {
                 exportRuns.launch("skilog-runs-$today.csv")
+            }
+            ExportCard("Fast laps as CSV", "One row per fast lap: time, splits, speeds, slope, peak G and the GPS rate the phone delivered.") {
+                exportLaps.launch("skilog-laps-$today.csv")
             }
             Text("To export a single day as GPX, open it and use the ⋮ menu.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 

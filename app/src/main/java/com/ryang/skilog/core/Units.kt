@@ -67,6 +67,22 @@ object Units {
         return if (h > 0) "%d:%02d:%02d".format(Locale.US, h, m, s) else "%d:%02d".format(Locale.US, m, s)
     }
 
+    /** A lap time to the hundredth of a second: "41.37" or "1:12.37" (no unit; the caller adds " s" where it helps). */
+    fun lapTime(ms: Long): String {
+        val hundredths = (ms.coerceAtLeast(0) + 5) / 10
+        val cs = hundredths % 100
+        val sec = (hundredths / 100) % 60
+        val min = hundredths / 6000
+        return if (min > 0) "%d:%02d.%02d".format(Locale.US, min, sec, cs) else "%d.%02d".format(Locale.US, sec, cs)
+    }
+
+    /** How far behind (+) or ahead (-) a lap was: "+0.42 s", "-1.30 s", "0.00 s". */
+    fun lapDelta(ms: Long): String {
+        val s = Math.abs(ms) / 1000.0
+        val sign = if (ms > 0) "+" else if (ms < 0) "-" else ""
+        return "$sign%.2f s".format(Locale.US, s)
+    }
+
     fun num(value: Double, decimals: Int): String {
         val nf = NumberFormat.getNumberInstance(Locale.getDefault())
         nf.minimumFractionDigits = decimals

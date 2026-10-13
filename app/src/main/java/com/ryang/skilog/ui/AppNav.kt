@@ -30,6 +30,8 @@ import androidx.navigation.navArgument
 import com.ryang.skilog.ui.days.DayDetailScreen
 import com.ryang.skilog.ui.days.DaysScreen
 import com.ryang.skilog.ui.home.HomeScreen
+import com.ryang.skilog.ui.laps.LapDetailScreen
+import com.ryang.skilog.ui.laps.LapsScreen
 import com.ryang.skilog.ui.mountains.MountainDetailScreen
 import com.ryang.skilog.ui.mountains.MountainsScreen
 import com.ryang.skilog.ui.settings.BackupScreen
@@ -47,9 +49,11 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
 
 private const val DAY = "day/{id}"
 private const val MOUNTAIN = "mountain/{key}"
+private const val LAP = "lap/{id}"
 
 private fun NavHostController.openDay(id: String) = navigate("day/${Uri.encode(id)}")
 private fun NavHostController.openMountain(key: String) = navigate("mountain/${Uri.encode(key)}")
+private fun NavHostController.openLap(id: Long) = navigate("lap/$id")
 
 @Composable
 fun AppNav(openSession: StateFlow<String?>, onOpenHandled: () -> Unit) {
@@ -86,19 +90,23 @@ fun AppNav(openSession: StateFlow<String?>, onOpenHandled: () -> Unit) {
     ) { padding ->
         NavHost(nav, startDestination = Tab.HOME.route, modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
             composable(Tab.HOME.route) {
-                HomeScreen(onOpenDay = nav::openDay, onOpenSettings = { nav.navigate("settings") }, onOpenDays = { nav.navigate(Tab.DAYS.route) })
+                HomeScreen(onOpenDay = nav::openDay, onOpenSettings = { nav.navigate("settings") }, onOpenDays = { nav.navigate(Tab.DAYS.route) }, onOpenLap = nav::openLap)
             }
             composable(Tab.DAYS.route) { DaysScreen(onOpenDay = nav::openDay) }
-            composable(Tab.STATS.route) { StatsScreen(onOpenDay = nav::openDay, onOpenMountain = nav::openMountain) }
+            composable(Tab.STATS.route) { StatsScreen(onOpenDay = nav::openDay, onOpenMountain = nav::openMountain, onOpenLaps = { nav.navigate("laps") }) }
             composable(Tab.MOUNTAINS.route) { MountainsScreen(onOpenMountain = nav::openMountain) }
             composable(DAY, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                 val id = Uri.decode(entry.arguments?.getString("id").orEmpty())
-                DayDetailScreen(id, onBack = { nav.popBackStack() }, onOpenMountain = nav::openMountain)
+                DayDetailScreen(id, onBack = { nav.popBackStack() }, onOpenMountain = nav::openMountain, onOpenLap = nav::openLap)
             }
             composable(MOUNTAIN, arguments = listOf(navArgument("key") { type = NavType.StringType })) { entry ->
                 val key = Uri.decode(entry.arguments?.getString("key").orEmpty())
                 MountainDetailScreen(key, onBack = { nav.popBackStack() }, onOpenDay = nav::openDay)
             }
+            composable(LAP, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                LapDetailScreen(entry.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onOpenLap = nav::openLap, onOpenDay = nav::openDay)
+            }
+            composable("laps") { LapsScreen(onBack = { nav.popBackStack() }, onOpenLap = nav::openLap) }
             composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onOpenBackup = { nav.navigate("settings/backup") }, onOpenData = { nav.navigate("settings/data") }) }
             composable("settings/backup") { BackupScreen(onBack = { nav.popBackStack() }) }
             composable("settings/data") { DataScreen(onBack = { nav.popBackStack() }) }

@@ -38,7 +38,7 @@ class AppContainer(context: Context) {
     val backups = BackupManager(context, db, dataManager, settings, secrets)
 
     /** Null until the first read finishes, so a screen can tell "still loading" from "no days yet". */
-    val library: StateFlow<Library?> = combine(sessions.finished, sessions.allRuns, settings.settings) { s, r, cfg -> Library(s, r, cfg) }
+    val library: StateFlow<Library?> = combine(sessions.finished, sessions.allRuns, sessions.laps, settings.settings) { s, r, l, cfg -> Library(s, r, cfg, l) }
         .stateIn(appScope, SharingStarted.Eagerly, null)
 }
 

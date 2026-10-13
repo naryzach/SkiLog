@@ -43,6 +43,14 @@ data class AppSettings(
     val autoStopMinutes: Int = 120,
     /** Keep the screen on while the live tracking screen is showing. */
     val keepScreenOn: Boolean = false,
+    /** Fast laps: start timing by itself when you set off (otherwise it starts the moment you tap). */
+    val lapAutoStart: Boolean = true,
+    /** Fast laps: stop timing by itself when you stop (otherwise tap End lap). */
+    val lapAutoEnd: Boolean = true,
+    /** Fast laps: a buzz when the lap is armed, starts and ends, for when the phone is in a pocket. */
+    val lapVibrate: Boolean = true,
+    /** Fast laps: also record G-force (accelerometer) and satellites with every point. */
+    val lapSensors: Boolean = true,
 )
 
 data class BackupSettings(

@@ -1,8 +1,10 @@
 package com.ryang.skilog.data
 
 import com.ryang.skilog.core.Analytics
+import com.ryang.skilog.core.Courses
 import com.ryang.skilog.core.DayStat
 import com.ryang.skilog.core.Season
+import com.ryang.skilog.data.db.LapEntity
 import com.ryang.skilog.data.db.SegmentEntity
 import com.ryang.skilog.data.db.SessionEntity
 import com.ryang.skilog.data.settings.AppSettings
@@ -12,7 +14,25 @@ class Library(
     val sessions: List<SessionEntity>,
     val runs: List<SegmentEntity>,
     val settings: AppSettings,
+    /** Every fast lap, newest first. */
+    val laps: List<LapEntity> = emptyList(),
 ) {
+    /** Laps that start and finish in the same places: fastest first inside a course, most-skied courses first. */
+    class Course(val number: Int, val laps: List<LapEntity>, val mountainName: String) {
+        val best: LapEntity get() = laps.first()
+        val name: String get() = laps.firstOrNull { it.name.isNotBlank() }?.name ?: ("Course $number" + if (mountainName.isNotBlank()) " at $mountainName" else "")
+    }
+
+    val courses: List<Course> by lazy {
+        val byId = laps.associateBy { it.id }
+        Courses.group(laps.map { it.toCourseLap() }).mapIndexed { i, group ->
+            val inCourse = group.mapNotNull { byId[it.id] }
+            Course(i + 1, inCourse, inCourse.firstNotNullOfOrNull { l -> session(l.sessionId)?.mountainName?.ifBlank { null } }.orEmpty())
+        }
+    }
+
+    fun courseOf(lapId: Long): Course? = courses.firstOrNull { c -> c.laps.any { it.id == lapId } }
+
     /** Newest first. */
     val days: List<DayStat> by lazy { sessions.map { it.toDayStat() } }
     private val byId: Map<String, SessionEntity> by lazy { sessions.associateBy { it.id } }

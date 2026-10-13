@@ -15,6 +15,10 @@ import kotlin.math.roundToLong
  *  - [alt] metres above sea level (fused barometer + GPS when the phone has a barometer)
  *  - [speed] ground speed in m/s straight from the GPS chip (Doppler), when available
  *  - [acc] horizontal accuracy in metres
+ *
+ * Fast laps also record, when the phone can: [bearing] (degrees, direction of travel), [gForce] (the peak total
+ * acceleration since the previous fix, in g, so 1.0 is standing still) and [sats] (satellites used for the fix, -1 unknown).
+ * Those three are null for an ordinary day.
  */
 class Track(
     val t: LongArray,
@@ -23,21 +27,29 @@ class Track(
     val alt: DoubleArray,
     val speed: DoubleArray,
     val acc: FloatArray,
+    val bearing: FloatArray? = null,
+    val gForce: FloatArray? = null,
+    val sats: ByteArray? = null,
 ) {
     init {
         require(t.size == lat.size && t.size == lon.size && t.size == alt.size && t.size == speed.size && t.size == acc.size) { "Track columns differ in length" }
+        require((bearing == null || bearing.size == t.size) && (gForce == null || gForce.size == t.size) && (sats == null || sats.size == t.size)) { "Track extra columns differ in length" }
     }
 
     val size: Int get() = t.size
     val isEmpty: Boolean get() = t.isEmpty()
     val startTime: Long get() = t.firstOrNull() ?: 0L
     val endTime: Long get() = t.lastOrNull() ?: 0L
+    val hasExtras: Boolean get() = bearing != null || gForce != null || sats != null
 
     /** A copy of the points with index in [from, to] (inclusive). */
     fun slice(from: Int, to: Int): Track {
         val a = from.coerceAtLeast(0)
         val b = (to + 1).coerceAtMost(size)
-        return Track(t.copyOfRange(a, b), lat.copyOfRange(a, b), lon.copyOfRange(a, b), alt.copyOfRange(a, b), speed.copyOfRange(a, b), acc.copyOfRange(a, b))
+        return Track(
+            t.copyOfRange(a, b), lat.copyOfRange(a, b), lon.copyOfRange(a, b), alt.copyOfRange(a, b), speed.copyOfRange(a, b), acc.copyOfRange(a, b),
+            bearing?.copyOfRange(a, b), gForce?.copyOfRange(a, b), sats?.copyOfRange(a, b),
+        )
     }
 
     /** Keeps only the points whose time is within [fromMs, toMs]. */
@@ -62,29 +74,55 @@ class TrackBuilder(capacity: Int = 4096) {
     private var alt = DoubleArray(capacity)
     private var speed = DoubleArray(capacity)
     private var acc = FloatArray(capacity)
+
+    // allocated the first time a fix brings that detail, then kept in step
+    private var bearing: FloatArray? = null
+    private var gForce: FloatArray? = null
+    private var sats: ByteArray? = null
+
     var size = 0
         private set
 
     val lastTime: Long get() = if (size == 0) Long.MIN_VALUE else t[size - 1]
 
-    fun add(time: Long, la: Double, lo: Double, altitude: Double = Double.NaN, spd: Double = Double.NaN, accuracy: Float = Float.NaN) {
+    fun add(
+        time: Long, la: Double, lo: Double, altitude: Double = Double.NaN, spd: Double = Double.NaN, accuracy: Float = Float.NaN,
+        bearingDeg: Float = Float.NaN, g: Float = Float.NaN, satellites: Int = -1,
+    ) {
         if (size > 0 && time <= t[size - 1]) return
         if (size == t.size) grow()
         t[size] = time; lat[size] = la; lon[size] = lo; alt[size] = altitude; speed[size] = spd; acc[size] = accuracy
+        if (!bearingDeg.isNaN() && bearing == null) bearing = FloatArray(t.size) { Float.NaN }
+        if (!g.isNaN() && gForce == null) gForce = FloatArray(t.size) { Float.NaN }
+        if (satellites >= 0 && sats == null) sats = ByteArray(t.size) { -1 }
+        bearing?.set(size, bearingDeg)
+        gForce?.set(size, g)
+        sats?.set(size, satellites.coerceAtMost(127).toByte())
         size++
     }
 
     private fun grow() {
         val n = t.size * 2
         t = t.copyOf(n); lat = lat.copyOf(n); lon = lon.copyOf(n); alt = alt.copyOf(n); speed = speed.copyOf(n); acc = acc.copyOf(n)
+        bearing = bearing?.let { old -> FloatArray(n) { if (it < old.size) old[it] else Float.NaN } }
+        gForce = gForce?.let { old -> FloatArray(n) { if (it < old.size) old[it] else Float.NaN } }
+        sats = sats?.let { old -> ByteArray(n) { if (it < old.size) old[it] else -1 } }
     }
 
-    fun build(): Track = Track(t.copyOf(size), lat.copyOf(size), lon.copyOf(size), alt.copyOf(size), speed.copyOf(size), acc.copyOf(size))
+    fun build(): Track = Track(
+        t.copyOf(size), lat.copyOf(size), lon.copyOf(size), alt.copyOf(size), speed.copyOf(size), acc.copyOf(size),
+        bearing?.copyOf(size), gForce?.copyOf(size), sats?.copyOf(size),
+    )
 
     companion object {
         fun from(track: Track): TrackBuilder {
             val b = TrackBuilder(maxOf(track.size * 2, 4096))
-            for (i in 0 until track.size) b.add(track.t[i], track.lat[i], track.lon[i], track.alt[i], track.speed[i], track.acc[i])
+            for (i in 0 until track.size) {
+                b.add(
+                    track.t[i], track.lat[i], track.lon[i], track.alt[i], track.speed[i], track.acc[i],
+                    track.bearing?.get(i) ?: Float.NaN, track.gForce?.get(i) ?: Float.NaN, track.sats?.get(i)?.toInt() ?: -1,
+                )
+            }
             return b
         }
     }
@@ -93,10 +131,18 @@ class TrackBuilder(capacity: Int = 4096) {
 /**
  * Compact on-disk form of a [Track]: every column is delta / varint coded and the whole thing deflated,
  * which comes to a few bytes per fix (a full day of 1 Hz fixes is a couple of hundred kilobytes).
+ *
+ * "SKT1" holds the six basic columns. "SKT2" adds a flags number and then whichever of bearing, G-force and satellites the
+ * track has; it is only written for days that have them, so ordinary days stay as small as before. Both are read.
  */
 object TrackCodec {
-    private val MAGIC = byteArrayOf('S'.code.toByte(), 'K'.code.toByte(), 'T'.code.toByte(), '1'.code.toByte())
+    private val MAGIC_1 = byteArrayOf('S'.code.toByte(), 'K'.code.toByte(), 'T'.code.toByte(), '1'.code.toByte())
+    private val MAGIC_2 = byteArrayOf('S'.code.toByte(), 'K'.code.toByte(), 'T'.code.toByte(), '2'.code.toByte())
     private const val ALT_NAN = Long.MIN_VALUE / 4
+
+    private const val HAS_BEARING = 1
+    private const val HAS_G = 2
+    private const val HAS_SATS = 4
 
     class FormatException(message: String) : Exception(message)
 
@@ -117,14 +163,26 @@ object TrackCodec {
         for (i in 0 until track.size) raw.writeVarLong(if (track.speed[i].isNaN()) 0L else (track.speed[i] * 100).roundToLong() + 1)
         for (i in 0 until track.size) raw.writeVarLong(if (track.acc[i].isNaN()) 0L else (track.acc[i] * 10).roundToLong() + 1)
 
+        val bearing = track.bearing?.takeIf { col -> col.any { !it.isNaN() } }
+        val g = track.gForce?.takeIf { col -> col.any { !it.isNaN() } }
+        val sats = track.sats?.takeIf { col -> col.any { it >= 0 } }
+        val extras = bearing != null || g != null || sats != null
+        if (extras) {
+            raw.writeVarLong(((if (bearing != null) HAS_BEARING else 0) or (if (g != null) HAS_G else 0) or (if (sats != null) HAS_SATS else 0)).toLong())
+            if (bearing != null) for (v in bearing) raw.writeVarLong(if (v.isNaN()) 0L else (v * 10).roundToLong() + 1)
+            if (g != null) for (v in g) raw.writeVarLong(if (v.isNaN()) 0L else (v * 100).roundToLong() + 1)
+            if (sats != null) for (v in sats) raw.writeVarLong(v.toLong() + 1)
+        }
+
         val out = ByteArrayOutputStream(raw.size() / 2 + 16)
-        out.write(MAGIC)
+        out.write(if (extras) MAGIC_2 else MAGIC_1)
         DeflaterOutputStream(out, Deflater(Deflater.BEST_COMPRESSION)).use { it.write(raw.toByteArray()) }
         return out.toByteArray()
     }
 
     fun decode(bytes: ByteArray): Track {
-        if (bytes.size < 4 || !bytes.copyOfRange(0, 4).contentEquals(MAGIC)) throw FormatException("Not a SkiLog track")
+        if (!isTrack(bytes)) throw FormatException("Not a SkiLog track")
+        val version2 = bytes[3] == MAGIC_2[3]
         val input = InflaterInputStream(ByteArrayInputStream(bytes, 4, bytes.size - 4)).buffered()
         val n = input.readVarLong().toInt()
         if (n < 0 || n > 20_000_000) throw FormatException("Track looks corrupted")
@@ -139,10 +197,20 @@ object TrackCodec {
         for (i in 0 until n) { prev += input.readZigZag(); alt[i] = if (prev == ALT_NAN) Double.NaN else prev / 100.0 }
         for (i in 0 until n) { val v = input.readVarLong(); spd[i] = if (v == 0L) Double.NaN else (v - 1) / 100.0 }
         for (i in 0 until n) { val v = input.readVarLong(); acc[i] = if (v == 0L) Float.NaN else (v - 1) / 10f }
-        return Track(t, lat, lon, alt, spd, acc)
+        var bearing: FloatArray? = null
+        var g: FloatArray? = null
+        var sats: ByteArray? = null
+        if (version2) {
+            val flags = input.readVarLong().toInt()
+            if (flags and HAS_BEARING != 0) bearing = FloatArray(n) { val v = input.readVarLong(); if (v == 0L) Float.NaN else (v - 1) / 10f }
+            if (flags and HAS_G != 0) g = FloatArray(n) { val v = input.readVarLong(); if (v == 0L) Float.NaN else (v - 1) / 100f }
+            if (flags and HAS_SATS != 0) sats = ByteArray(n) { (input.readVarLong() - 1).toInt().coerceIn(-1, 127).toByte() }
+        }
+        return Track(t, lat, lon, alt, spd, acc, bearing, g, sats)
     }
 
-    fun isTrack(bytes: ByteArray): Boolean = bytes.size >= 4 && bytes.copyOfRange(0, 4).contentEquals(MAGIC)
+    fun isTrack(bytes: ByteArray): Boolean =
+        bytes.size >= 4 && (bytes.copyOfRange(0, 4).contentEquals(MAGIC_1) || bytes.copyOfRange(0, 4).contentEquals(MAGIC_2))
 
     private fun OutputStream.writeVarLong(value: Long) {
         var v = value

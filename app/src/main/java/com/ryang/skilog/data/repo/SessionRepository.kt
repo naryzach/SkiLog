@@ -10,6 +10,7 @@ import com.ryang.skilog.core.Track
 import com.ryang.skilog.core.TrackBuilder
 import com.ryang.skilog.core.TrackCodec
 import com.ryang.skilog.data.db.AppDatabase
+import com.ryang.skilog.data.db.LapEntity
 import com.ryang.skilog.data.db.LivePointEntity
 import com.ryang.skilog.data.db.SegmentEntity
 import com.ryang.skilog.data.db.SessionEntity
@@ -27,6 +28,7 @@ class SessionRepository(private val db: AppDatabase) {
 
     val finished: Flow<List<SessionEntity>> = sessions.observeFinished()
     val allRuns: Flow<List<SegmentEntity>> = segments.observeAllRuns()
+    val laps: Flow<List<LapEntity>> = db.lapDao().observeAll()
 
     fun observe(id: String): Flow<SessionEntity?> = sessions.observe(id)
     fun observeSegments(id: String): Flow<List<SegmentEntity>> = segments.observeFor(id)
@@ -34,11 +36,25 @@ class SessionRepository(private val db: AppDatabase) {
     suspend fun get(id: String): SessionEntity? = sessions.get(id)
     suspend fun segmentsOf(id: String): List<SegmentEntity> = segments.listFor(id)
 
+    // ---- fast laps -----------------------------------------------------------------------------
+
+    suspend fun addLap(lap: LapEntity): Long = db.lapDao().insert(lap)
+    suspend fun lap(id: Long): LapEntity? = db.lapDao().get(id)
+    suspend fun lapsOf(sessionId: String): List<LapEntity> = db.lapDao().listFor(sessionId)
+    suspend fun lapCount(sessionId: String): Int = db.lapDao().countFor(sessionId)
+    suspend fun renameLap(id: Long, name: String) = db.lapDao().rename(id, name.trim())
+    suspend fun deleteLap(id: Long) = db.lapDao().delete(id)
+
     // ---- recording -----------------------------------------------------------------------------
 
     suspend fun unfinished(): SessionEntity? = sessions.unfinished()
 
-    suspend fun saveLive(session: SessionEntity) = sessions.upsert(session)
+    suspend fun saveLive(session: SessionEntity) = save(session)
+
+    /** Adds the day or updates it in place, so the laps, segments and points that belong to it are kept. */
+    suspend fun save(session: SessionEntity) {
+        if (sessions.insertIfAbsent(session) == -1L) sessions.update(session)
+    }
 
     suspend fun appendLive(sessionId: String, points: List<LivePointEntity>) {
         if (points.isNotEmpty()) tracks.addLive(points)
@@ -47,7 +63,7 @@ class SessionRepository(private val db: AppDatabase) {
     /** The points saved so far for a day that never got finished. */
     suspend fun loadLiveTrack(sessionId: String): Track = withContext(Dispatchers.Default) {
         val b = TrackBuilder()
-        for (p in tracks.live(sessionId)) b.add(p.t, p.lat, p.lon, p.alt, p.speed, p.acc)
+        for (p in tracks.live(sessionId)) b.add(p.t, p.lat, p.lon, p.alt ?: Double.NaN, p.speed ?: Double.NaN, p.acc ?: Float.NaN, p.bearing ?: Float.NaN, p.gForce ?: Float.NaN, p.sats ?: -1)
         b.build()
     }
 
@@ -60,7 +76,7 @@ class SessionRepository(private val db: AppDatabase) {
         )
         val blob = withContext(Dispatchers.Default) { TrackCodec.encode(track) }
         db.withTransaction {
-            sessions.upsert(done)
+            save(done)
             tracks.putBlob(TrackBlobEntity(done.id, blob))
             segments.deleteFor(done.id)
             segments.insertAll(analysis.segments.mapIndexed { i, s -> SegmentEntity.from(done.id, i, s) })
@@ -77,6 +93,9 @@ class SessionRepository(private val db: AppDatabase) {
         val bytes = tracks.blob(id) ?: return@withContext null
         runCatching { TrackCodec.decode(bytes) }.getOrNull()
     }
+
+    /** The saved track, or for a day that is still being recorded the points kept so far. Null when there is neither. */
+    suspend fun loadAnyTrack(id: String): Track? = loadTrack(id) ?: loadLiveTrack(id).takeIf { !it.isEmpty }
 
     // ---- editing -----------------------------------------------------------------------------------
 

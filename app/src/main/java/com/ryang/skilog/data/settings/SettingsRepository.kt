@@ -34,6 +34,10 @@ class SettingsRepository(private val context: Context) {
         val autoStop = booleanPreferencesKey("auto_stop")
         val autoStopMin = intPreferencesKey("auto_stop_minutes")
         val keepOn = booleanPreferencesKey("keep_screen_on")
+        val lapAutoStart = booleanPreferencesKey("lap_auto_start")
+        val lapAutoEnd = booleanPreferencesKey("lap_auto_end")
+        val lapVibrate = booleanPreferencesKey("lap_vibrate")
+        val lapSensors = booleanPreferencesKey("lap_sensors")
 
         val bTarget = stringPreferencesKey("bk_target")
         val bFolderUri = stringPreferencesKey("bk_folder_uri")
@@ -69,6 +73,10 @@ class SettingsRepository(private val context: Context) {
         autoStop = this[K.autoStop] ?: true,
         autoStopMinutes = (this[K.autoStopMin] ?: 120).coerceIn(15, 600),
         keepScreenOn = this[K.keepOn] ?: false,
+        lapAutoStart = this[K.lapAutoStart] ?: true,
+        lapAutoEnd = this[K.lapAutoEnd] ?: true,
+        lapVibrate = this[K.lapVibrate] ?: true,
+        lapSensors = this[K.lapSensors] ?: true,
     )
 
     private fun Preferences.toBackup() = BackupSettings(
@@ -101,6 +109,10 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAutoStop(on: Boolean) = store.edit { it[K.autoStop] = on }
     suspend fun setAutoStopMinutes(min: Int) = store.edit { it[K.autoStopMin] = min.coerceIn(15, 600) }
     suspend fun setKeepScreenOn(on: Boolean) = store.edit { it[K.keepOn] = on }
+    suspend fun setLapAutoStart(on: Boolean) = store.edit { it[K.lapAutoStart] = on }
+    suspend fun setLapAutoEnd(on: Boolean) = store.edit { it[K.lapAutoEnd] = on }
+    suspend fun setLapVibrate(on: Boolean) = store.edit { it[K.lapVibrate] = on }
+    suspend fun setLapSensors(on: Boolean) = store.edit { it[K.lapSensors] = on }
 
     // ---- portable snapshot (goes into a full backup) ------------------------------------------
 
