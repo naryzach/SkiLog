@@ -16,3 +16,8 @@
 
 .kotlin
 /.gradle
+
+# release signing: keys and the file that points at them stay out of git
+keystore.properties
+*.p12
+*.pepk

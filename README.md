@@ -58,14 +58,17 @@ Settings > Run & lift detection picks how small a run can be (about 10, 20 or 40
 
 ```
 set JAVA_HOME=C:\Users\ryang\.jdks\jbr-21.0.11
-gradlew.bat :app:testDebugUnitTest :app:assembleRelease :app:assembleDebug
+gradlew.bat :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:bundleRelease
 ```
 
-- `SkiLog.apk` (release, signed with the Android debug key) and `SkiLog-debug.apk` are copies of the last build. The debug build installs
-  next to the release one as `com.ryang.skilog.debug`.
-- 141 unit tests: the segmenter (including 180 random simulated days and an accuracy check against a noise-free copy of the same
+- Package / application id `com.naryzach.skilog`; the debug build is `com.naryzach.skilog.debug` and installs next to the release one.
+  Android 8+ (minSdk 26), built for Android 16 (target and compile SDK 36), AGP 8.13, Kotlin 2.0.
+- The release build is shrunk with R8 and signed only when a key is configured (`keystore.properties`, see `RELEASING.md`, which also
+  lists the Google Play steps). `PRIVACY.md` is a draft privacy policy. `SkiLog-debug.apk` in the project folder is a copy of the last debug build.
+- 146 unit tests: the segmenter (including 180 random simulated days and an accuracy check against a noise-free copy of the same
   day), the track codec, GPX, mountain matching against the real bundled list, analytics, units, altitude fusion, the
-  notification wording (including the fast-lap states), auto-stop, the OpenStreetMap lookup, and the fast-lap pieces (timing
+  notification wording (including the fast-lap states), auto-stop, the OpenStreetMap lookup, pinned self-signed HTTPS (against a
+  local test server), and the fast-lap pieces (timing
   state machine, lap measuring and course matching, the extended track format).
 - `tools/` has the scripts used for testing: `sim_day.py` makes simulated ski days as GPX, `webdav_server.py` is a tiny NAS
   stand-in, `decode_track.py` reads a track out of the app's database, `build_resorts.py` rebuilds `assets/resorts.tsv` from a Wikidata dump.
@@ -96,5 +99,6 @@ keeps its time zone, rating and sport; its name goes in the notes ("Imported fro
 Everything above was exercised on an emulator with simulated GPS and a simulated barometer. Real GPS, a real barometer and a real
 chairlift are the things to watch on the first outing. For fast laps in particular: whether your phone really delivers more than one
 GPS fix a second is up to the phone (the app asks for the maximum and shows what it gets), and the vibration patterns and the
-motion sensor's G-force were only seen on the emulator. HTTPS WebDAV with a self-signed certificate and the folder (Drive etc.)
-backup use code carried over from IronLog / Gas Tracker and were not re-run here.
+motion sensor's G-force were only seen on the emulator. The self-signed certificate pinning is covered by unit tests against a local HTTPS test server, but an
+upload to a real NAS over HTTPS, and the folder (Drive etc.) backup, use code carried over from IronLog / Gas Tracker and were not
+re-run here.

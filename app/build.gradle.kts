@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -6,18 +8,37 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// The release key never lives in the repository. Put `keystore.properties` (see keystore.properties.example) next to
+// settings.gradle.kts, or set the SKILOG_* environment variables, and `assembleRelease` / `bundleRelease` come out signed.
+// Without either, the release build is left unsigned.
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun signingValue(property: String, env: String): String? = keystoreProps.getProperty(property) ?: System.getenv(env)
+
 android {
-    namespace = "com.ryang.skilog"
-    compileSdk = 35
+    namespace = "com.naryzach.skilog"
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.ryang.skilog"
+        applicationId = "com.naryzach.skilog"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        targetSdk = 36
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("release") {
+            signingValue("storeFile", "SKILOG_STORE_FILE")?.let { storeFile = rootProject.file(it) }
+            storePassword = signingValue("storePassword", "SKILOG_STORE_PASSWORD")
+            keyAlias = signingValue("keyAlias", "SKILOG_KEY_ALIAS")
+            keyPassword = signingValue("keyPassword", "SKILOG_KEY_PASSWORD")
+        }
     }
 
     buildTypes {
@@ -28,10 +49,13 @@ android {
             resValue("string", "app_name", "SkiLog (debug)")
         }
         release {
-            // Sideload build: not debuggable (much faster Compose), signed with the local debug key.
-            signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = false
+            // Shrunk and obfuscated; the mapping file for reading crash traces is written to app/build/outputs/mapping/release.
+            isMinifyEnabled = true
+            isShrinkResources = true
             resValue("string", "app_name", "SkiLog")
+            val release = signingConfigs.getByName("release")
+            if (release.storeFile != null) signingConfig = release
+            else logger.warn("SkiLog: no release key found (keystore.properties or SKILOG_* variables), so the release build is unsigned.")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -90,4 +114,5 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.okhttp.tls)
 }
