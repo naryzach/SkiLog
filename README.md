@@ -12,6 +12,9 @@ are at. Everything stays on the phone unless you back it up.
   be shown as a live chip in the status bar.
 - **Runs vs lifts vs rests** worked out from the track itself (see below), plus slow climbs (skinning, hiking) as a separate type.
   Wrong? Mark any run or lift as something else from its menu.
+- **Maps**: your tracks drawn on a trail map (Esri topo or imagery with OpenSnowMap pistes, or a clean background with no network),
+  on a day, on a mountain, and full screen with your live position. Tiles are cached on the phone and *Save offline* keeps a
+  whole mountain, so the map works without signal. Tiles load in the background and a coarser tile stands in until the sharp one arrives.
 - **Knows the mountain**: a built-in list of ~1,550 ski areas (Wikidata, public domain), an optional online lookup in
   OpenStreetMap for places that aren't listed, and "add a mountain here" for the rest.
 - **Analytics** for a day (map coloured by speed, altitude / speed profile with runs and lifts shaded, every run and lift), a

@@ -16,7 +16,13 @@ screen off as a foreground service with a visible notification.
 
 ## Where it goes
 
-- **Nowhere, by default.** Days, tracks and laps are stored in the app's private storage on the phone.
+- **Your days stay on the phone.** Days, tracks and laps are stored in the app's private storage and are never uploaded by the app
+  itself. The only things that go over the network are the ones below.
+- **Map pictures.** The map under your tracks (Trails, Topo or Satellite style) is downloaded as small square tiles from Esri
+  (server.arcgisonline.com) and, for the ski-piste overlay, from OpenSnowMap (tiles.opensnowmap.org). A tile request names which
+  tile is wanted (zoom level, column and row), so those servers can tell roughly which part of the world you are looking at, plus
+  your IP address. Nothing else is sent, and your own tracks are never sent. Tiles are kept on the phone so they load again
+  without the network, and *Save offline* on a mountain keeps all of its tiles. The *Clean* style draws only your tracks and uses no tiles.
 - **Mountain lookup (optional, on by default, can be turned off in Settings).** If you ski somewhere that is not in the built-in list
   of ski areas, the app can ask the OpenStreetMap Overpass service (overpass-api.de) which ski area covers that spot. It sends only
   the position rounded to about 100 metres, nothing that identifies you. Like any web request, the server sees your IP address.

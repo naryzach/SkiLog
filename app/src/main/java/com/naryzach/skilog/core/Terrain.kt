@@ -32,7 +32,26 @@ class TerrainImage(
     val style: TerrainStyle,
 )
 
+/** A block of tiles at one zoom level: columns [minX]..[maxX], rows [minY]..[maxY]. */
+class TileRange(val z: Int, val minX: Int, val maxX: Int, val minY: Int, val maxY: Int) {
+    val count: Long get() = (maxX - minX + 1).toLong() * (maxY - minY + 1)
+}
+
 object TileMath {
+    /**
+     * The tiles that cover the box from ([minLat], [minLon]) to ([maxLat], [maxLon]) at [zoom], all of them. If that is more
+     * than [maxTiles] (a very tall screen, say), the next coarser zoom is used, whose tiles are four times the area, and so on
+     * down to [minZoom]. Dropping tiles to stay under the number would leave part of the map empty.
+     */
+    fun rangeCovering(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double, zoom: Int, maxTiles: Int, minZoom: Int = 10): TileRange {
+        var z = zoom
+        while (true) {
+            val r = TileRange(z, lonToTileX(minLon, z), lonToTileX(maxLon, z), latToTileY(maxLat, z), latToTileY(minLat, z))
+            if (r.count <= maxTiles || z <= minZoom) return r
+            z--
+        }
+    }
+
     fun lonToTileX(lon: Double, z: Int): Int {
         val n = 1 shl z
         return floor((lon + 180.0) / 360.0 * n).toInt().coerceIn(0, n - 1)

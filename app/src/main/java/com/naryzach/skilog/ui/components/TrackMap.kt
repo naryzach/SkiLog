@@ -80,6 +80,10 @@ class MapMarker(val lat: Double, val lon: Double, val color: Color)
 
 private const val SPEED_BUCKETS = 24
 
+/** More tiles than this on screen and the next coarser zoom is used. A 1440 x 3168 phone needs about 140 at the usual zoom. */
+private const val MAX_VISIBLE_TILES = 160
+private const val MIN_TILE_ZOOM = 10
+
 /**
  * The track drawn onto a canvas with dynamic high-resolution terrain tiles underneath.
  * Pinch to zoom, drag to move, double-tap to reset.
@@ -97,6 +101,8 @@ fun TrackMap(
     selectedId: Int? = null,
     terrainRepo: TerrainRepository? = null,
     terrainImage: TerrainImage? = null,
+    /** The area the map should show. Known at once, unlike an image, so the map never waits for the network to appear. */
+    terrainBounds: TerrainBounds? = null,
     terrainStyle: TerrainStyle = TerrainStyle.NONE,
     onStyleChange: ((TerrainStyle) -> Unit)? = null,
     recenterTrigger: Long = 0L,
@@ -114,8 +120,9 @@ fun TrackMap(
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (terrainStyle != TerrainStyle.NONE) 0.20f else 0.5f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    val geo = remember(lines, terrainImage?.bounds, size, currentLocation) {
-        MapGeometry.build(lines, terrainImage?.bounds, size.width.toFloat(), size.height.toFloat(), 18f, centerLocation = currentLocation)
+    val shownBounds = terrainBounds ?: terrainImage?.bounds
+    val geo = remember(lines, shownBounds, size, currentLocation) {
+        MapGeometry.build(lines, shownBounds, size.width.toFloat(), size.height.toFloat(), 18f, centerLocation = currentLocation)
     }
     val ramp = remember(extra) { (0 until SPEED_BUCKETS).map { rampColor(extra.speedRamp, it / (SPEED_BUCKETS - 1f)) } }
     val built = remember(geo, colorBySpeed, topSpeed) { lines.map { geo?.paths(it, colorBySpeed, topSpeed) } }
@@ -176,7 +183,7 @@ fun TrackMap(
             val v = tileVersion
 
             withTransform({ translate(pan.x, pan.y); scale(zoom, zoom, Offset.Zero) }) {
-                // 1. Dynamic high-resolution terrain tiles
+                // 1. Terrain tiles for exactly what is on screen
                 if (terrainStyle != TerrainStyle.NONE && repo != null && size.width > 0 && size.height > 0) {
                     val (northLat, westLon) = g.unproject(-pan.x / zoom, -pan.y / zoom)
                     val (southLat, eastLon) = g.unproject((size.width - pan.x) / zoom, (size.height - pan.y) / zoom)
@@ -186,39 +193,45 @@ fun TrackMap(
                     val vMinLon = min(westLon, eastLon)
                     val vMaxLon = max(westLon, eastLon)
 
-                    val screenMPerPx = g.metresPerPx / zoom
-                    val targetZ = TileMath.zoomForScale(screenMPerPx, (vMinLat + vMaxLat) / 2.0)
-                    val minTileX = TileMath.lonToTileX(vMinLon, targetZ)
-                    val maxTileX = TileMath.lonToTileX(vMaxLon, targetZ)
-                    val minTileY = TileMath.latToTileY(vMaxLat, targetZ)
-                    val maxTileY = TileMath.latToTileY(vMinLat, targetZ)
+                    // every tile needed to cover the whole canvas, however big or tall the phone's screen is
+                    val range = TileMath.rangeCovering(
+                        vMinLat, vMaxLat, vMinLon, vMaxLon,
+                        zoom = TileMath.zoomForScale(g.metresPerPx / zoom, (vMinLat + vMaxLat) / 2.0),
+                        maxTiles = MAX_VISIBLE_TILES, minZoom = MIN_TILE_ZOOM,
+                    )
+                    val targetZ = range.z
+                    val minTileX = range.minX
+                    val maxTileX = range.maxX
+                    val minTileY = range.minY
+                    val maxTileY = range.maxY
 
-                    val clampedMaxX = min(maxTileX, minTileX + 8)
-                    val clampedMaxY = min(maxTileY, minTileY + 8)
+                    // the middle of the screen first, so it is what loads first
+                    val midX = (minTileX + maxTileX) / 2f
+                    val midY = (minTileY + maxTileY) / 2f
+                    val wanted = ArrayList<Long>((maxTileX - minTileX + 1) * (maxTileY - minTileY + 1))
+                    for (ty in minTileY..maxTileY) for (tx in minTileX..maxTileX) wanted += (tx.toLong() shl 32) or ty.toLong()
+                    wanted.sortBy { t -> val dx = (t shr 32).toInt() - midX; val dy = (t and 0xFFFFFFFFL).toInt() - midY; dx * dx + dy * dy }
 
-                    for (ty in minTileY..clampedMaxY) {
-                        for (tx in minTileX..clampedMaxX) {
-                            val tile = repo.getTile(terrainStyle, targetZ, tx, ty)
-                            if (tile != null) {
-                                val tileWest = TileMath.tileXToLon(tx, targetZ)
-                                val tileEast = TileMath.tileXToLon(tx + 1, targetZ)
-                                val tileNorth = TileMath.tileYToLat(ty, targetZ)
-                                val tileSouth = TileMath.tileYToLat(ty + 1, targetZ)
-
-                                val pTopLeft = g.project(tileNorth, tileWest)
-                                val pBottomRight = g.project(tileSouth, tileEast)
-                                val dstW = pBottomRight.x - pTopLeft.x
-                                val dstH = pBottomRight.y - pTopLeft.y
-
-                                if (dstW > 0f && dstH > 0f) {
-                                    drawImage(
-                                        image = tile,
-                                        dstOffset = IntOffset(pTopLeft.x.roundToInt(), pTopLeft.y.roundToInt()),
-                                        dstSize = IntSize(dstW.roundToInt(), dstH.roundToInt()),
-                                        alpha = if (terrainStyle == TerrainStyle.SATELLITE) 0.96f else 0.90f,
-                                    )
-                                }
-                            }
+                    for (t in wanted) {
+                        val tx = (t shr 32).toInt()
+                        val ty = (t and 0xFFFFFFFFL).toInt()
+                        val piece = repo.getTilePiece(terrainStyle, targetZ, tx, ty) ?: continue
+                        val pTopLeft = g.project(TileMath.tileYToLat(ty, targetZ), TileMath.tileXToLon(tx, targetZ))
+                        val pBottomRight = g.project(TileMath.tileYToLat(ty + 1, targetZ), TileMath.tileXToLon(tx + 1, targetZ))
+                        // neighbouring tiles share the same rounded edge, so there is no hairline gap between them
+                        val left = pTopLeft.x.roundToInt()
+                        val top = pTopLeft.y.roundToInt()
+                        val dstW = pBottomRight.x.roundToInt() - left
+                        val dstH = pBottomRight.y.roundToInt() - top
+                        if (dstW > 0 && dstH > 0) {
+                            drawImage(
+                                image = piece.image,
+                                srcOffset = IntOffset(piece.srcX, piece.srcY),
+                                srcSize = IntSize(piece.srcSize, piece.srcSize),
+                                dstOffset = IntOffset(left, top),
+                                dstSize = IntSize(dstW, dstH),
+                                alpha = if (terrainStyle == TerrainStyle.SATELLITE) 0.96f else 0.90f,
+                            )
                         }
                     }
                 } else if (terrainStyle != TerrainStyle.NONE && terrainImage != null) {
@@ -300,6 +313,19 @@ fun TrackMap(
                     }
                     drawPath(headingPath, Color(0xFF2196F3))
                 }
+            }
+
+            // Credit for the map data
+            if (terrainStyle != TerrainStyle.NONE) {
+                val credit = measurer.measure(
+                    when (terrainStyle) {
+                        TerrainStyle.TRAILS -> "© Esri · OpenStreetMap contributors · OpenSnowMap"
+                        TerrainStyle.TOPO -> "© Esri · OpenStreetMap contributors"
+                        else -> "© Esri · Maxar · Earthstar Geographics"
+                    },
+                    TextStyle(fontSize = 9.sp, color = labelColor),
+                )
+                drawText(credit, topLeft = Offset(size.width - credit.size.width - 8.dp.toPx(), size.height - credit.size.height - 4.dp.toPx()))
             }
 
             // Scale bar

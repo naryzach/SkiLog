@@ -28,7 +28,6 @@ import androidx.compose.material3.TopAppBar
 import com.naryzach.skilog.core.Geo
 import com.naryzach.skilog.core.Mountain
 import com.naryzach.skilog.core.TerrainBounds
-import com.naryzach.skilog.core.TerrainImage
 import com.naryzach.skilog.core.TerrainStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -92,7 +91,7 @@ fun MountainsScreen(onOpenMountain: (String) -> Unit) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(m.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (region.isNotBlank()) Text(region, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Figure("${m.totals.days}", if (m.totals.days == 1) "day" else "days")
                                 Figure("${m.totals.runs}", "runs")
                                 Figure(Units.height(m.totals.verticalM, u), "vertical")
@@ -120,13 +119,13 @@ class MountainViewModel(private val c: AppContainer, val key: String) : ViewMode
     val loading = MutableStateFlow(true)
     val loadedDays = MutableStateFlow(0)
 
-    val terrainImage = MutableStateFlow<TerrainImage?>(null)
+    /** The area the map shows: the mountain first, then everywhere you skied there. Known at once. */
+    val terrainBounds = MutableStateFlow<TerrainBounds?>(null)
     val terrainStyle = MutableStateFlow(TerrainStyle.TRAILS)
     val isCached = MutableStateFlow(false)
     val caching = MutableStateFlow(false)
 
     private var mountainCoords: Mountain? = null
-    private var bounds: TerrainBounds? = null
 
     init {
         viewModelScope.launch(Dispatchers.Default) {
@@ -136,8 +135,7 @@ class MountainViewModel(private val c: AppContainer, val key: String) : ViewMode
                 isCached.value = c.terrain.isMountainFullyCached(key)
                 val dLat = m.radiusM / Geo.METRES_PER_DEGREE_LAT
                 val dLon = m.radiusM / Geo.metresPerDegreeLon(m.lat).coerceAtLeast(1000.0)
-                bounds = TerrainBounds(m.lat - dLat, m.lat + dLat, m.lon - dLon, m.lon + dLon)
-                loadTerrain(terrainStyle.value)
+                terrainBounds.value = c.terrain.overviewBounds(m.lat - dLat, m.lat + dLat, m.lon - dLon, m.lon + dLon)
             }
 
             val lib = c.library.filterNotNull().first()
@@ -170,34 +168,25 @@ class MountainViewModel(private val c: AppContainer, val key: String) : ViewMode
             lines.value = out
             loading.value = false
 
-            if (hasCoords) {
-                bounds = TerrainBounds(minLat, maxLat, minLon, maxLon)
-                loadTerrain(terrainStyle.value)
-            }
+            if (hasCoords) terrainBounds.value = c.terrain.overviewBounds(minLat, maxLat, minLon, maxLon)
         }
-    }
-
-    private suspend fun loadTerrain(style: TerrainStyle) {
-        val b = bounds ?: return
-        val img = c.terrain.load(key, b.minLat, b.maxLat, b.minLon, b.maxLon, style)
-        terrainImage.value = img
     }
 
     fun setStyle(style: TerrainStyle) {
         terrainStyle.value = style
-        viewModelScope.launch(Dispatchers.Default) {
-            loadTerrain(style)
-        }
     }
 
     fun saveOffline() {
         val m = mountainCoords ?: return
         viewModelScope.launch(Dispatchers.Default) {
             caching.value = true
-            c.terrain.prefetchMountain(m)
-            isCached.value = true
-            caching.value = false
-            loadTerrain(terrainStyle.value)
+            try {
+                c.terrain.prefetchMountain(m)
+            } finally {
+                // only true when every tile made it: with the signal lost half way the button stays, and a second try carries on
+                isCached.value = c.terrain.isMountainFullyCached(key)
+                caching.value = false
+            }
         }
     }
 
@@ -212,7 +201,7 @@ fun MountainDetailScreen(key: String, onBack: () -> Unit, onOpenDay: (String) ->
     val library by c.library.collectAsStateWithLifecycle()
     val lines by vm.lines.collectAsStateWithLifecycle()
     val loading by vm.loading.collectAsStateWithLifecycle()
-    val terrainImage by vm.terrainImage.collectAsStateWithLifecycle()
+    val terrainBounds by vm.terrainBounds.collectAsStateWithLifecycle()
     val terrainStyle by vm.terrainStyle.collectAsStateWithLifecycle()
     val isCached by vm.isCached.collectAsStateWithLifecycle()
     val caching by vm.caching.collectAsStateWithLifecycle()
@@ -276,7 +265,7 @@ fun MountainDetailScreen(key: String, onBack: () -> Unit, onOpenDay: (String) ->
                 TrackMap(
                     lines = lines,
                     height = 300.dp,
-                    terrainImage = terrainImage,
+                    terrainBounds = terrainBounds,
                     terrainStyle = terrainStyle,
                     onStyleChange = vm::setStyle,
                     scaleLabel = { m -> scaleText(m, u) },

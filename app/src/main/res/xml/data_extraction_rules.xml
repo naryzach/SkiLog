@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Cloud backup / device transfer: keep workout data, drop the Keystore-bound credential store
+<!-- Cloud backup / device transfer: keep workout data, drop the downloaded map tiles (hundreds of MB, and
+     they simply download again) and the Keystore-bound credential store
      (its key does not survive a restore, so restoring it would only produce undecryptable junk). -->
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="file" path="tiles" />
         <exclude domain="sharedpref" path="secrets.xml" />
         <exclude domain="sharedpref" path="secrets_key.xml" />
     </cloud-backup>
     <device-transfer>
+        <exclude domain="file" path="tiles" />
         <exclude domain="sharedpref" path="secrets.xml" />
         <exclude domain="sharedpref" path="secrets_key.xml" />
     </device-transfer>

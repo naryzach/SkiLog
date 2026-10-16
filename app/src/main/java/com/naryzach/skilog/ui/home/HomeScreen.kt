@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,6 +57,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -370,89 +374,102 @@ private fun LiveView(
         }
         if (finishing) LinearProgressIndicator(Modifier.fillMaxWidth())
 
-        // ---- speed (or fast lap when active/armed) dynamically takes remaining vertical height ---------------
-        if (live.lap.phase != LapPhase.NONE) {
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                LapPanel(live, settings, library, onOpenLap)
-            }
-        } else {
-            AppCard(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                shape = RoundedCornerShape(22.dp),
-            ) {
-                Column(
-                    Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    val speed = if (paused || waiting) 0.0 else live.speedMps
-                    FitText(
-                        Units.num(Units.speedValue(speed, u), 0),
-                        MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 80.sp,
-                            lineHeight = 84.sp,
-                            fontWeight = FontWeight.Black,
-                            fontFeatureSettings = "tnum",
+        // ---- the speed (or the fast lap while one is armed or running) takes the height the numbers below leave. When there is
+        // not room for both (a small screen, a large font) this part scrolls; Pause and Stop underneath always stay in view. ----
+        FlexibleTopColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            minTop = 120.dp,
+            // the fast lap card has buttons that must not be cut off; the speed card can give way (its figure shrinks to fit)
+            topKeepsNaturalHeight = live.lap.phase != LapPhase.NONE,
+            gap = 8.dp,
+            top = {
+                if (live.lap.phase != LapPhase.NONE) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        LapPanel(live, settings, library, onOpenLap)
+                    }
+                } else {
+                    AppCard(
+                        modifier = Modifier.fillMaxSize(),
+                        shape = RoundedCornerShape(22.dp),
+                    ) {
+                        Column(
+                            Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            val speed = if (paused || waiting) 0.0 else live.speedMps
+                            FitText(
+                                Units.num(Units.speedValue(speed, u), 0),
+                                MaterialTheme.typography.displayLarge.copy(
+                                    fontSize = 80.sp,
+                                    lineHeight = 84.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                minSize = 44.sp,
+                            )
+                            Text(Units.speedLabel(u), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (!live.altM.isNaN()) {
+                                Text(
+                                    "Altitude ${Units.height(live.altM, u)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            bottom = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    live.message?.let {
+                        AppCard(color = MaterialTheme.colorScheme.errorContainer) {
+                            Text(it, Modifier.padding(10.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    // ---- numbers (compact 2x3 grid) ----------------------------------------------------------------------
+                    StatGrid(
+                        listOf(
+                            { m -> StatTile("Runs", "${st.runCount}", m, accent = MaterialTheme.extra.run, compact = true) },
+                            { m -> StatTile("Vertical", Units.height(st.verticalM, u), m, compact = true) },
+                            { m -> StatTile("Distance", Units.distance(st.distanceM, u), m, compact = true) },
+                            { m -> StatTile("Top speed", if (st.topSpeed > 0) Units.speed(st.topSpeed, u) else "–", m, compact = true) },
+                            { m -> StatTile("Lifts", "${st.liftCount}", m, accent = MaterialTheme.extra.lift, compact = true) },
+                            { m -> StatTile("Avg speed", if (st.avgSpeed > 0) Units.speed(st.avgSpeed, u) else "–", m, compact = true) },
                         ),
-                        minSize = 44.sp,
+                        perRow = 3,
+                        spacing = 8.dp,
                     )
-                    Text(Units.speedLabel(u), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (!live.altM.isNaN()) {
-                        Text(
-                            "Altitude ${Units.height(live.altM, u)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
+
+                    // ---- last run summary (compact row) -----------------------------------------------------------------
+                    live.lastRun?.let { r ->
+                        AppCard(shape = RoundedCornerShape(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column {
+                                    Text("Last run", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        "${Units.height(r.verticalM, u)} down · ${Units.distanceShort(r.distanceM, u)} · ${Units.duration(r.durationMs)}",
+                                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                Text("Top ${Units.speed(r.maxSpeed, u)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+
+                    // ---- fast lap button (if not already running) --------------------------------------------------------
+                    if (live.lap.phase == LapPhase.NONE && !finishing && !paused && !waiting) {
+                        LapPanel(live, settings, library, onOpenLap)
                     }
                 }
-            }
-        }
-
-        live.message?.let {
-            AppCard(color = MaterialTheme.colorScheme.errorContainer) {
-                Text(it, Modifier.padding(10.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-
-        // ---- numbers (compact 2x3 grid) ----------------------------------------------------------------------
-        StatGrid(
-            listOf(
-                { m -> StatTile("Runs", "${st.runCount}", m, accent = MaterialTheme.extra.run, compact = true) },
-                { m -> StatTile("Vertical", Units.height(st.verticalM, u), m, compact = true) },
-                { m -> StatTile("Distance", Units.distance(st.distanceM, u), m, compact = true) },
-                { m -> StatTile("Top speed", if (st.topSpeed > 0) Units.speed(st.topSpeed, u) else "–", m, compact = true) },
-                { m -> StatTile("Lifts", "${st.liftCount}", m, accent = MaterialTheme.extra.lift, compact = true) },
-                { m -> StatTile("Avg speed", if (st.avgSpeed > 0) Units.speed(st.avgSpeed, u) else "–", m, compact = true) },
-            ),
-            perRow = 3,
-            spacing = 8.dp,
+            },
         )
-
-        // ---- last run summary (compact row) -----------------------------------------------------------------
-        live.lastRun?.let { r ->
-            AppCard(shape = RoundedCornerShape(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column {
-                        Text("Last run", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            "${Units.height(r.verticalM, u)} down · ${Units.distanceShort(r.distanceM, u)} · ${Units.duration(r.durationMs)}",
-                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    Text("Top ${Units.speed(r.maxSpeed, u)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-
-        // ---- fast lap button (if not already running) --------------------------------------------------------
-        if (live.lap.phase == LapPhase.NONE && !finishing && !paused && !waiting) {
-            LapPanel(live, settings, library, onOpenLap)
-        }
 
         // ---- controls ------------------------------------------------------------------------------------------
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -477,6 +494,39 @@ private fun LiveView(
         "Finish this day?", "SkiLog will work out your runs and lifts and save the day. This can't be resumed afterwards.",
         "Finish and save", { TrackingController.stop(context) }, { confirmStop = false },
     )
+}
+
+/**
+ * Two blocks, one above the other. The upper block takes whatever height the lower one leaves, but never less than its own
+ * natural height (when [topKeepsNaturalHeight]) or [minTop]. When both do not fit in the space there is, the pair scrolls instead of being cut off.
+ */
+@Composable
+private fun FlexibleTopColumn(
+    modifier: Modifier,
+    minTop: Dp,
+    topKeepsNaturalHeight: Boolean,
+    gap: Dp,
+    top: @Composable () -> Unit,
+    bottom: @Composable () -> Unit,
+) {
+    BoxWithConstraints(modifier) {
+        val availablePx = constraints.maxHeight
+        Layout(
+            content = { Box { top() }; Box { bottom() } },
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        ) { measurables, c ->
+            val w = c.maxWidth
+            val bottomPlaceable = measurables[1].measure(Constraints(minWidth = w, maxWidth = w))
+            val gapPx = gap.roundToPx()
+            val natural = if (topKeepsNaturalHeight) measurables[0].minIntrinsicHeight(w) else 0
+            val topHeight = maxOf(minTop.roundToPx(), natural, availablePx - bottomPlaceable.height - gapPx)
+            val topPlaceable = measurables[0].measure(Constraints.fixed(w, topHeight))
+            layout(w, topHeight + gapPx + bottomPlaceable.height) {
+                topPlaceable.placeRelative(0, 0)
+                bottomPlaceable.placeRelative(0, topHeight + gapPx)
+            }
+        }
+    }
 }
 
 @Composable

@@ -51,10 +51,15 @@ fast laps, a backup and a restore on an emulator, but the first signed build sho
   host it (GitHub Pages, or the raw file link of a public repository).
 - **Foreground service declaration** (`foregroundServiceType="location"`): the core feature is recording a ski day with the screen
   off; Play asks for a short video showing it. The app asks for foreground location only (no `ACCESS_BACKGROUND_LOCATION`).
-- **Data safety form**: location is read and kept on the device; the only thing that leaves it is what you set up yourself (a
-  backup to your own folder or NAS) and, if the person leaves it on, a position rounded to about 100 m sent to the OpenStreetMap
-  Overpass server to name a ski area that isn't in the built-in list. There are no accounts, ads, analytics or third-party SDKs.
+- **Data safety form**: location is read and kept on the device; what leaves it is what you set up yourself (a backup to your own
+  folder or NAS), a position rounded to about 100 m sent to the OpenStreetMap Overpass server to name a ski area that isn't in
+  the built-in list (can be turned off), and the map-tile requests to Esri and OpenSnowMap when a map is shown in Trails, Topo or
+  Satellite style (the default; a tile request names the area being viewed, not the person). There are no accounts, ads, analytics or third-party SDKs.
   Check Google's definitions of "collected" and "shared" when you fill it in.
+- **Map tile providers**: the maps download tiles from Esri's public ArcGIS tile servers and OpenSnowMap. Read their terms of use
+  before publishing: Esri's for those services, and OpenSnowMap's and OpenStreetMap's tile-usage policies, which ask for modest use
+  and credit (the map already shows a credit line). *Save offline* downloads a thousand or so tiles per mountain in one go, which is
+  the part most likely to need their permission, or a different tile source of your own.
 - **Content rating, target audience (not for children), ads (none), app category** (Sports or Health & Fitness).
 - **Store listing**: 512 px icon, 1024 x 500 feature graphic, phone screenshots, short and full description. None of these exist yet.
 - **Testing track**: a personal developer account created recently has to run a closed test with a minimum number of testers for

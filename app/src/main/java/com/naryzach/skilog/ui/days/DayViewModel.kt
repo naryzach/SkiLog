@@ -7,7 +7,6 @@ import com.naryzach.skilog.core.Mountain
 import com.naryzach.skilog.core.SegmentType
 import com.naryzach.skilog.core.SegmenterConfig
 import com.naryzach.skilog.core.TerrainBounds
-import com.naryzach.skilog.core.TerrainImage
 import com.naryzach.skilog.core.TerrainStyle
 import com.naryzach.skilog.core.Track
 import com.naryzach.skilog.data.db.LapEntity
@@ -34,9 +33,8 @@ class DayViewModel(private val c: AppContainer, val id: String) : ViewModel() {
     val busy = MutableStateFlow(false)
     val message = MutableStateFlow<String?>(null)
 
-    val terrainImage = MutableStateFlow<TerrainImage?>(null)
+    val terrainBounds = MutableStateFlow<TerrainBounds?>(null)
     val terrainStyle = MutableStateFlow(TerrainStyle.TRAILS)
-    private var trackBounds: TerrainBounds? = null
 
     init {
         viewModelScope.launch {
@@ -51,24 +49,13 @@ class DayViewModel(private val c: AppContainer, val id: String) : ViewModel() {
                     minLon = minOf(minLon, t.lon[i])
                     maxLon = maxOf(maxLon, t.lon[i])
                 }
-                trackBounds = TerrainBounds(minLat, maxLat, minLon, maxLon)
-                loadTerrain(terrainStyle.value)
+                terrainBounds.value = c.terrain.overviewBounds(minLat, maxLat, minLon, maxLon)
             }
         }
     }
 
-    private suspend fun loadTerrain(style: TerrainStyle) {
-        val b = trackBounds ?: return
-        val s = session.value
-        val key = s?.mountainKey?.ifBlank { "track-$id" } ?: "track-$id"
-        terrainImage.value = c.terrain.load(key, b.minLat, b.maxLat, b.minLon, b.maxLon, style)
-    }
-
     fun setTerrainStyle(style: TerrainStyle) {
         terrainStyle.value = style
-        viewModelScope.launch {
-            loadTerrain(style)
-        }
     }
 
     private suspend fun config() = SegmenterConfig.forSensitivity(c.settings.current().sensitivity)

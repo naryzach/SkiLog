@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
+    <exclude domain="file" path="tiles" />
     <exclude domain="sharedpref" path="secrets.xml" />
     <exclude domain="sharedpref" path="secrets_key.xml" />
 </full-backup-content>

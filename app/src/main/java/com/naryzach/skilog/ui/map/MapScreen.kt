@@ -56,7 +56,6 @@ import com.naryzach.skilog.core.Activity
 import com.naryzach.skilog.core.Geo
 import com.naryzach.skilog.core.Mountain
 import com.naryzach.skilog.core.TerrainBounds
-import com.naryzach.skilog.core.TerrainImage
 import com.naryzach.skilog.core.TerrainStyle
 import com.naryzach.skilog.core.Units
 import com.naryzach.skilog.tracking.NotificationText
@@ -91,7 +90,6 @@ fun MapScreen(
 
     var mountain by remember { mutableStateOf<Mountain?>(null) }
     var bounds by remember { mutableStateOf<TerrainBounds?>(null) }
-    var terrainImage by remember { mutableStateOf<TerrainImage?>(null) }
     var terrainStyle by remember { mutableStateOf(TerrainStyle.TRAILS) }
     var lines by remember { mutableStateOf<List<MapLine>>(emptyList()) }
     var isCached by remember { mutableStateOf(false) }
@@ -115,23 +113,17 @@ fun MapScreen(
             targetKey != null -> cat.all.firstOrNull { it.key == targetKey } ?: c.mountains.byKey(targetKey)
             !live.latitude.isNaN() && !live.longitude.isNaN() -> cat.nearest(live.latitude, live.longitude)
             currentLat != null && currentLon != null -> cat.nearest(currentLat, currentLon) ?: cat.closest(currentLat, currentLon, 1, 35_000.0).firstOrNull()?.first
-            else -> mountain ?: cat.all.firstOrNull()
+            else -> mountain
+                ?: library?.sessions?.firstOrNull { it.mountainKey.isNotBlank() }?.mountainKey?.let { c.mountains.byKey(it) }
+                ?: cat.all.firstOrNull()
         }
         if (found != null && found.key != mountain?.key) {
             mountain = found
             val dLat = found.radiusM / Geo.METRES_PER_DEGREE_LAT
             val dLon = found.radiusM / Geo.metresPerDegreeLon(found.lat).coerceAtLeast(1000.0)
-            bounds = TerrainBounds(found.lat - dLat, found.lat + dLat, found.lon - dLon, found.lon + dLon)
+            bounds = c.terrain.overviewBounds(found.lat - dLat, found.lat + dLat, found.lon - dLon, found.lon + dLon)
             isCached = c.terrain.isMountainFullyCached(found.key)
         }
-    }
-
-    // Load terrain image
-    LaunchedEffect(mountain?.key, bounds, terrainStyle) {
-        val m = mountain ?: return@LaunchedEffect
-        val b = bounds ?: return@LaunchedEffect
-        val img = c.terrain.load(m.key, b.minLat, b.maxLat, b.minLon, b.maxLon, terrainStyle)
-        terrainImage = img
     }
 
     // Load active session GPS track
@@ -160,11 +152,13 @@ fun MapScreen(
         val m = mountain ?: return
         scope.launch(Dispatchers.Default) {
             caching = true
-            c.terrain.prefetchMountain(m)
-            isCached = true
-            caching = false
-            val b = bounds ?: return@launch
-            terrainImage = c.terrain.load(m.key, b.minLat, b.maxLat, b.minLon, b.maxLon, terrainStyle)
+            try {
+                c.terrain.prefetchMountain(m)
+            } finally {
+                // only true when every tile made it: with the signal lost half way the button stays, and a second try carries on
+                isCached = c.terrain.isMountainFullyCached(m.key)
+                caching = false
+            }
         }
     }
 
@@ -225,7 +219,7 @@ fun MapScreen(
                 currentLocation = currentLoc,
                 currentBearing = currentBearing,
                 terrainRepo = c.terrain,
-                terrainImage = terrainImage,
+                terrainBounds = bounds,
                 terrainStyle = terrainStyle,
                 onStyleChange = { terrainStyle = it },
                 recenterTrigger = recenterTrigger,
@@ -318,7 +312,7 @@ fun MapScreen(
                     mountain = picked
                     val dLat = picked.radiusM / Geo.METRES_PER_DEGREE_LAT
                     val dLon = picked.radiusM / Geo.metresPerDegreeLon(picked.lat).coerceAtLeast(1000.0)
-                    bounds = TerrainBounds(picked.lat - dLat, picked.lat + dLat, picked.lon - dLon, picked.lon + dLon)
+                    bounds = c.terrain.overviewBounds(picked.lat - dLat, picked.lat + dLat, picked.lon - dLon, picked.lon + dLon)
                     isCached = c.terrain.isMountainFullyCached(picked.key)
                 }
                 showPicker = false

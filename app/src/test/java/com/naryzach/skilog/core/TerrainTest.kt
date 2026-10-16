@@ -54,4 +54,43 @@ class TerrainTest {
         // Zooming in close to 1.5 m/px should pick zoom 16
         assertEquals(16, TileMath.zoomForScale(1.5, 50.0))
     }
+
+    // Heavenly, on a 1440 x 3168 phone showing the whole mountain at about 13 m a pixel: the box on screen is 18.7 km by 41 km
+    private val lat = 38.93
+    private val widthDeg = 18_700.0 / 111_320.0 / kotlin.math.cos(Math.toRadians(lat))
+    private val heightDeg = 41_200.0 / 111_320.0
+
+    @Test
+    fun aTallScreenNeedsMoreThanTheNineByNineTilesThatOnceCappedTheMap() {
+        val z = TileMath.zoomForScale(13.0, lat)
+        val r = TileMath.rangeCovering(lat - heightDeg / 2, lat + heightDeg / 2, -119.94 - widthDeg / 2, -119.94 + widthDeg / 2, z, maxTiles = 1000)
+        assertEquals(z, r.z)
+        assertTrue("rows ${r.maxY - r.minY + 1}", r.maxY - r.minY + 1 > 9)
+    }
+
+    @Test
+    fun theRangeCoversTheWholeBoxAtTheChosenZoom() {
+        val z = TileMath.zoomForScale(13.0, lat)
+        val minLat = lat - heightDeg / 2; val maxLat = lat + heightDeg / 2
+        val minLon = -119.94 - widthDeg / 2; val maxLon = -119.94 + widthDeg / 2
+        val r = TileMath.rangeCovering(minLat, maxLat, minLon, maxLon, z, maxTiles = 1000)
+        // the tiles' own edges reach beyond every side of the box
+        assertTrue(TileMath.tileXToLon(r.minX, r.z) <= minLon && TileMath.tileXToLon(r.maxX + 1, r.z) >= maxLon)
+        assertTrue(TileMath.tileYToLat(r.minY, r.z) >= maxLat && TileMath.tileYToLat(r.maxY + 1, r.z) <= minLat)
+    }
+
+    @Test
+    fun tooManyTilesStepsDownToAZoomWhoseTilesAreBigger() {
+        val z = TileMath.zoomForScale(13.0, lat)
+        val r = TileMath.rangeCovering(lat - heightDeg / 2, lat + heightDeg / 2, -119.94 - widthDeg / 2, -119.94 + widthDeg / 2, z, maxTiles = 40)
+        assertTrue(r.z < z)
+        assertTrue(r.count <= 40)
+    }
+
+    @Test
+    fun theZoomNeverGoesBelowTheFloorEvenIfTheBoxIsHuge() {
+        val r = TileMath.rangeCovering(-60.0, 60.0, -170.0, 170.0, zoom = 14, maxTiles = 4, minZoom = 10)
+        assertEquals(10, r.z)
+    }
 }
+
