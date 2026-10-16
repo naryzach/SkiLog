@@ -1,6 +1,15 @@
 package com.naryzach.skilog.ui
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -19,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -50,6 +60,37 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
 private const val DAY = "day/{id}"
 private const val MOUNTAIN = "mountain/{key}"
 private const val LAP = "lap/{id}"
+
+/*
+ * Navigation Compose's defaults are a 700 ms crossfade, which makes tab switching feel sluggish.
+ * Tab to tab is a quick 90 ms fade with no exit animation; opening a detail screen is a short slide,
+ * and going back is a short fade, so the destination screen is interactive almost immediately.
+ */
+private const val TAB_FADE_MS = 90
+private const val PUSH_MS = 170
+private const val POP_MS = 140
+
+private fun isTab(route: String?) = Tab.entries.any { it.route == route }
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.betweenTabs() =
+    isTab(initialState.destination.route) && isTab(targetState.destination.route)
+
+private val navEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
+    if (betweenTabs()) fadeIn(tween(TAB_FADE_MS))
+    else slideInHorizontally(tween(PUSH_MS, easing = FastOutSlowInEasing)) { it / 6 } + fadeIn(tween(PUSH_MS))
+}
+
+private val navExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
+    if (betweenTabs()) ExitTransition.None else fadeOut(tween(PUSH_MS / 2))
+}
+
+private val navPopEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
+    fadeIn(tween(POP_MS))
+}
+
+private val navPopExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
+    slideOutHorizontally(tween(POP_MS, easing = FastOutSlowInEasing)) { it / 6 } + fadeOut(tween(POP_MS))
+}
 
 private fun NavHostController.openDay(id: String) = navigate("day/${Uri.encode(id)}")
 private fun NavHostController.openMountain(key: String) = navigate("mountain/${Uri.encode(key)}")
@@ -88,7 +129,15 @@ fun AppNav(openSession: StateFlow<String?>, onOpenHandled: () -> Unit) {
             }
         },
     ) { padding ->
-        NavHost(nav, startDestination = Tab.HOME.route, modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
+        NavHost(
+            nav,
+            startDestination = Tab.HOME.route,
+            modifier = Modifier.padding(padding).consumeWindowInsets(padding),
+            enterTransition = navEnter,
+            exitTransition = navExit,
+            popEnterTransition = navPopEnter,
+            popExitTransition = navPopExit,
+        ) {
             composable(Tab.HOME.route) {
                 HomeScreen(onOpenDay = nav::openDay, onOpenSettings = { nav.navigate("settings") }, onOpenDays = { nav.navigate(Tab.DAYS.route) }, onOpenLap = nav::openLap)
             }
