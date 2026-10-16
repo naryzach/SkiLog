@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -22,7 +23,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import com.naryzach.skilog.core.Geo
+import com.naryzach.skilog.core.Mountain
+import com.naryzach.skilog.core.TerrainBounds
+import com.naryzach.skilog.core.TerrainImage
+import com.naryzach.skilog.core.TerrainStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -72,7 +79,7 @@ fun MountainsScreen(onOpenMountain: (String) -> Unit) {
                 return@Box
             }
             val u = lib.settings.units
-            LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {
                     Text(
                         "${mountains.count { it.key != Analytics.UNKNOWN_KEY }} mountain${if (mountains.count { it.key != Analytics.UNKNOWN_KEY } == 1) "" else "s"} skied",
@@ -81,8 +88,8 @@ fun MountainsScreen(onOpenMountain: (String) -> Unit) {
                 }
                 items(mountains, key = { it.key }) { m ->
                     val region = lib.sessions.firstOrNull { it.mountainKey.ifBlank { Analytics.UNKNOWN_KEY } == m.key }?.mountainRegion.orEmpty()
-                    AppCard(onClick = { if (m.key != Analytics.UNKNOWN_KEY) onOpenMountain(m.key) }, shape = RoundedCornerShape(18.dp)) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    AppCard(modifier = Modifier.fillMaxWidth(), onClick = { if (m.key != Analytics.UNKNOWN_KEY) onOpenMountain(m.key) }, shape = RoundedCornerShape(18.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(m.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (region.isNotBlank()) Text(region, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -113,12 +120,33 @@ class MountainViewModel(private val c: AppContainer, val key: String) : ViewMode
     val loading = MutableStateFlow(true)
     val loadedDays = MutableStateFlow(0)
 
+    val terrainImage = MutableStateFlow<TerrainImage?>(null)
+    val terrainStyle = MutableStateFlow(TerrainStyle.TRAILS)
+    val isCached = MutableStateFlow(false)
+    val caching = MutableStateFlow(false)
+
+    private var mountainCoords: Mountain? = null
+    private var bounds: TerrainBounds? = null
+
     init {
         viewModelScope.launch(Dispatchers.Default) {
+            val m = c.mountains.byKey(key)
+            mountainCoords = m
+            if (m != null) {
+                isCached.value = c.terrain.isMountainFullyCached(key)
+                val dLat = m.radiusM / Geo.METRES_PER_DEGREE_LAT
+                val dLon = m.radiusM / Geo.metresPerDegreeLon(m.lat).coerceAtLeast(1000.0)
+                bounds = TerrainBounds(m.lat - dLat, m.lat + dLat, m.lon - dLon, m.lon + dLon)
+                loadTerrain(terrainStyle.value)
+            }
+
             val lib = c.library.filterNotNull().first()
             val sessions = lib.sessions.filter { it.mountainKey.ifBlank { Analytics.UNKNOWN_KEY } == key }.take(MAX_DAYS)
             val out = ArrayList<MapLine>()
             val runColor = androidx.compose.ui.graphics.Color(0xFF2F7DE1).copy(alpha = 0.35f)
+            var minLat = 90.0; var maxLat = -90.0; var minLon = 180.0; var maxLon = -180.0
+            var hasCoords = false
+
             for ((n, s) in sessions.withIndex()) {
                 val track = c.sessions.loadTrack(s.id) ?: continue
                 for (seg in c.sessions.segmentsOf(s.id)) {
@@ -128,12 +156,48 @@ class MountainViewModel(private val c: AppContainer, val key: String) : ViewMode
                     val stride = max(1, (b - a + 1) / 120)
                     val idx = (a..b step stride).toMutableList().also { if (it.last() != b) it.add(b) }
                     out += MapLine(DoubleArray(idx.size) { track.lat[idx[it]] }, DoubleArray(idx.size) { track.lon[idx[it]] }, runColor, widthDp = 2.5f)
+                    for (i in idx) {
+                        hasCoords = true
+                        minLat = minOf(minLat, track.lat[i])
+                        maxLat = maxOf(maxLat, track.lat[i])
+                        minLon = minOf(minLon, track.lon[i])
+                        maxLon = maxOf(maxLon, track.lon[i])
+                    }
                 }
                 loadedDays.value = n + 1
                 if (n % 4 == 3) lines.value = out.toList()
             }
             lines.value = out
             loading.value = false
+
+            if (hasCoords) {
+                bounds = TerrainBounds(minLat, maxLat, minLon, maxLon)
+                loadTerrain(terrainStyle.value)
+            }
+        }
+    }
+
+    private suspend fun loadTerrain(style: TerrainStyle) {
+        val b = bounds ?: return
+        val img = c.terrain.load(key, b.minLat, b.maxLat, b.minLon, b.maxLon, style)
+        terrainImage.value = img
+    }
+
+    fun setStyle(style: TerrainStyle) {
+        terrainStyle.value = style
+        viewModelScope.launch(Dispatchers.Default) {
+            loadTerrain(style)
+        }
+    }
+
+    fun saveOffline() {
+        val m = mountainCoords ?: return
+        viewModelScope.launch(Dispatchers.Default) {
+            caching.value = true
+            c.terrain.prefetchMountain(m)
+            isCached.value = true
+            caching.value = false
+            loadTerrain(terrainStyle.value)
         }
     }
 
@@ -148,6 +212,11 @@ fun MountainDetailScreen(key: String, onBack: () -> Unit, onOpenDay: (String) ->
     val library by c.library.collectAsStateWithLifecycle()
     val lines by vm.lines.collectAsStateWithLifecycle()
     val loading by vm.loading.collectAsStateWithLifecycle()
+    val terrainImage by vm.terrainImage.collectAsStateWithLifecycle()
+    val terrainStyle by vm.terrainStyle.collectAsStateWithLifecycle()
+    val isCached by vm.isCached.collectAsStateWithLifecycle()
+    val caching by vm.caching.collectAsStateWithLifecycle()
+
     val lib = library
     val sessions = lib?.sessions?.filter { it.mountainKey.ifBlank { Analytics.UNKNOWN_KEY } == key }.orEmpty()
     val first = sessions.firstOrNull()
@@ -179,20 +248,51 @@ fun MountainDetailScreen(key: String, onBack: () -> Unit, onOpenDay: (String) ->
                 )
             }
             item {
+                SectionTitle("Resort trail & terrain map")
+                AppCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(first.mountainName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (isCached) "Saved for offline use on the mountain" else "Save for offline ski days",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isCached) MaterialTheme.extra.good else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (!isCached) {
+                                TextButton(onClick = { vm.saveOffline() }, enabled = !caching) {
+                                    Text(if (caching) "Saving…" else "Save offline")
+                                }
+                            } else {
+                                Icon(Icons.Filled.CheckCircle, "Saved offline", tint = MaterialTheme.extra.good)
+                            }
+                        }
+                    }
+                }
+            }
+            item {
                 SectionTitle("Everywhere you've skied")
-                TrackMap(lines, height = 300.dp, scaleLabel = { m -> scaleText(m, u) })
+                TrackMap(
+                    lines = lines,
+                    height = 300.dp,
+                    terrainImage = terrainImage,
+                    terrainStyle = terrainStyle,
+                    onStyleChange = vm::setStyle,
+                    scaleLabel = { m -> scaleText(m, u) },
+                )
                 if (loading) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
                     Text("Drawing your runs…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else Text(
-                    "Every run you've done here" + (if (sessions.size > MountainViewModel.MAX_DAYS) " (the latest ${MountainViewModel.MAX_DAYS} days)" else "") + ". Brighter lines are the runs you ski most.",
+                    "Every run you've done here" + (if (sessions.size > MountainViewModel.MAX_DAYS) " (the latest ${MountainViewModel.MAX_DAYS} days)" else "") + ". Use the toggle on the map to switch between Trails, Topo, Satellite, or Clean.",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
                 )
             }
             if (seasons.size > 1 || seasons.isNotEmpty()) item {
                 SectionTitle("Season by season")
-                AppCard {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row { listOf("Season" to 1.2f, "Days" to 0.7f, "Runs" to 0.8f, "Vertical" to 1.3f).forEach { (h, w) -> Text(h, Modifier.weight(w), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
                         seasons.forEach { (s, t) ->
                             Row {

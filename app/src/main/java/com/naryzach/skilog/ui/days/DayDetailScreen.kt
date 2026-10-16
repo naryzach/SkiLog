@@ -110,6 +110,8 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
     val missing by vm.trackMissing.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
+    val terrainImage by vm.terrainImage.collectAsStateWithLifecycle()
+    val terrainStyle by vm.terrainStyle.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var menu by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
@@ -223,6 +225,7 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
                         SectionTitle("Map")
                         TrackMap(
                             lines, markers = markers, colorBySpeed = mapBySpeed, topSpeed = max(s.topSpeed, 8.0), selectedId = selected,
+                            terrainImage = terrainImage, terrainStyle = terrainStyle, onStyleChange = vm::setTerrainStyle,
                             scaleLabel = { m -> if (u == UnitSystem.IMPERIAL) { if (m >= 1609) "${Units.num(m / 1609.344, 1)} mi" else "${Units.num(m / 0.3048, 0)} ft" } else { if (m >= 1000) "${Units.num(m / 1000, 1)} km" else "${Units.num(m, 0)} m" } },
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

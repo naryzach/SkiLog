@@ -54,8 +54,12 @@ android {
             isShrinkResources = true
             resValue("string", "app_name", "SkiLog")
             val release = signingConfigs.getByName("release")
-            if (release.storeFile != null) signingConfig = release
-            else logger.warn("SkiLog: no release key found (keystore.properties or SKILOG_* variables), so the release build is unsigned.")
+            if (release.storeFile != null) {
+                signingConfig = release
+            } else {
+                signingConfig = signingConfigs.getByName("debug")
+                logger.warn("SkiLog: no release key found (keystore.properties or SKILOG_* variables), signing with debug key for sideloading.")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

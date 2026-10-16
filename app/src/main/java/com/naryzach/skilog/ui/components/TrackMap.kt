@@ -2,16 +2,23 @@ package com.naryzach.skilog.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,9 +26,11 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -32,21 +41,29 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.naryzach.skilog.core.Geo
+import com.naryzach.skilog.core.TerrainBounds
+import com.naryzach.skilog.core.TerrainImage
+import com.naryzach.skilog.core.TerrainStyle
+import com.naryzach.skilog.core.TileMath
+import com.naryzach.skilog.data.repo.TerrainRepository
 import com.naryzach.skilog.ui.theme.extra
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /** A path on the map. [speeds] (m/s, one per point) lets the line be coloured by how fast it was skied. */
 class MapLine(
@@ -64,8 +81,8 @@ class MapMarker(val lat: Double, val lon: Double, val color: Color)
 private const val SPEED_BUCKETS = 24
 
 /**
- * The track drawn straight onto a canvas: no map tiles, so it works on the mountain with no signal and shows only
- * your own tracks. Pinch to zoom, drag to move, double-tap to reset.
+ * The track drawn onto a canvas with dynamic high-resolution terrain tiles underneath.
+ * Pinch to zoom, drag to move, double-tap to reset.
  */
 @Composable
 fun TrackMap(
@@ -76,18 +93,27 @@ fun TrackMap(
     colorBySpeed: Boolean = false,
     topSpeed: Double = 25.0,
     selectedId: Int? = null,
+    terrainRepo: TerrainRepository? = null,
+    terrainImage: TerrainImage? = null,
+    terrainStyle: TerrainStyle = TerrainStyle.NONE,
+    onStyleChange: ((TerrainStyle) -> Unit)? = null,
     scaleLabel: (Double) -> String = { "${it.toInt()} m" },
 ) {
+    val repo = terrainRepo ?: runCatching { container().terrain }.getOrNull()
+    val tileVersion by (repo?.tileVersion?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(0L) })
+
     var size by remember { mutableStateOf(IntSize.Zero) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     val measurer = rememberTextMeasurer()
     val extra = MaterialTheme.extra
     val bg = MaterialTheme.colorScheme.surfaceContainerHigh
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (terrainStyle != TerrainStyle.NONE) 0.20f else 0.5f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    val geo = remember(lines, size) { MapGeometry.build(lines, size.width.toFloat(), size.height.toFloat(), 18f) }
+    val geo = remember(lines, terrainImage?.bounds, size) {
+        MapGeometry.build(lines, terrainImage?.bounds, size.width.toFloat(), size.height.toFloat(), 18f)
+    }
     val ramp = remember(extra) { (0 until SPEED_BUCKETS).map { rampColor(extra.speedRamp, it / (SPEED_BUCKETS - 1f)) } }
     val built = remember(geo, colorBySpeed, topSpeed) { lines.map { geo?.paths(it, colorBySpeed, topSpeed) } }
 
@@ -100,77 +126,181 @@ fun TrackMap(
         zoom = z; pan = p
     }
 
-    Canvas(
-        modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(18.dp)).background(bg)
-            .onSizeChanged { size = it }
-            .pointerInput(Unit) {
-                // One finger on an un-zoomed map belongs to the page (so it still scrolls); two fingers, or any drag once
-                // zoomed in, move the map.
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val event = awaitPointerEvent()
-                        val fingers = event.changes.count { it.pressed }
-                        if (fingers >= 2 || zoom > 1.001f) {
-                            val zoomChange = event.calculateZoom()
-                            val panChange = event.calculatePan()
-                            val centroid = event.calculateCentroid(useCurrent = false)
-                            if (fingers >= 2 || panChange != Offset.Zero) {
-                                val newZoom = (zoom * zoomChange).coerceIn(1f, 24f)
-                                val factor = newZoom / zoom
-                                pan = if (centroid.isSpecified) centroid - (centroid - pan) * factor + panChange else pan + panChange
-                                zoom = newZoom
-                                if (zoom <= 1.001f) pan = Offset.Zero
-                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+    Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(18.dp)).background(bg)) {
+        Canvas(
+            Modifier.fillMaxSize()
+                .onSizeChanged { size = it }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val fingers = event.changes.count { it.pressed }
+                            if (fingers >= 2 || zoom > 1.001f) {
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val centroid = event.calculateCentroid(useCurrent = false)
+                                if (fingers >= 2 || panChange != Offset.Zero) {
+                                    val newZoom = (zoom * zoomChange).coerceIn(1f, 28f)
+                                    val factor = newZoom / zoom
+                                    pan = if (centroid.isSpecified) centroid - (centroid - pan) * factor + panChange else pan + panChange
+                                    zoom = newZoom
+                                    if (zoom <= 1.001f) pan = Offset.Zero
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoom = 1f; pan = Offset.Zero }) },
+        ) {
+            val g = geo ?: return@Canvas
+
+            // Read tileVersion so recomposition triggers when new high-res tiles arrive
+            @Suppress("UNUSED_VARIABLE")
+            val v = tileVersion
+
+            withTransform({ translate(pan.x, pan.y); scale(zoom, zoom, Offset.Zero) }) {
+                // 1. Dynamic high-resolution terrain tiles
+                if (terrainStyle != TerrainStyle.NONE && repo != null && size.width > 0 && size.height > 0) {
+                    val (northLat, westLon) = g.unproject(-pan.x / zoom, -pan.y / zoom)
+                    val (southLat, eastLon) = g.unproject((size.width - pan.x) / zoom, (size.height - pan.y) / zoom)
+
+                    val vMinLat = min(northLat, southLat)
+                    val vMaxLat = max(northLat, southLat)
+                    val vMinLon = min(westLon, eastLon)
+                    val vMaxLon = max(westLon, eastLon)
+
+                    val screenMPerPx = g.metresPerPx / zoom
+                    val targetZ = TileMath.zoomForScale(screenMPerPx, (vMinLat + vMaxLat) / 2.0)
+                    val minTileX = TileMath.lonToTileX(vMinLon, targetZ)
+                    val maxTileX = TileMath.lonToTileX(vMaxLon, targetZ)
+                    val minTileY = TileMath.latToTileY(vMaxLat, targetZ)
+                    val maxTileY = TileMath.latToTileY(vMinLat, targetZ)
+
+                    val clampedMaxX = min(maxTileX, minTileX + 8)
+                    val clampedMaxY = min(maxTileY, minTileY + 8)
+
+                    for (ty in minTileY..clampedMaxY) {
+                        for (tx in minTileX..clampedMaxX) {
+                            val tile = repo.getTile(terrainStyle, targetZ, tx, ty)
+                            if (tile != null) {
+                                val tileWest = TileMath.tileXToLon(tx, targetZ)
+                                val tileEast = TileMath.tileXToLon(tx + 1, targetZ)
+                                val tileNorth = TileMath.tileYToLat(ty, targetZ)
+                                val tileSouth = TileMath.tileYToLat(ty + 1, targetZ)
+
+                                val pTopLeft = g.project(tileNorth, tileWest)
+                                val pBottomRight = g.project(tileSouth, tileEast)
+                                val dstW = pBottomRight.x - pTopLeft.x
+                                val dstH = pBottomRight.y - pTopLeft.y
+
+                                if (dstW > 0f && dstH > 0f) {
+                                    drawImage(
+                                        image = tile,
+                                        dstOffset = IntOffset(pTopLeft.x.roundToInt(), pTopLeft.y.roundToInt()),
+                                        dstSize = IntSize(dstW.roundToInt(), dstH.roundToInt()),
+                                        alpha = if (terrainStyle == TerrainStyle.SATELLITE) 0.96f else 0.90f,
+                                    )
+                                }
                             }
                         }
-                    } while (event.changes.any { it.pressed })
-                }
-            }
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoom = 1f; pan = Offset.Zero }) },
-    ) {
-        val g = geo ?: return@Canvas
-        // faint graticule so zoom and distance are readable
-        val metresPerPx = g.metresPerPx / zoom
-        val gridM = niceDistance(metresPerPx * 90f)
-        val gridPx = (gridM / metresPerPx).toFloat()
-        if (gridPx > 20f) {
-            var x = ((pan.x % gridPx) + gridPx) % gridPx
-            while (x < size.width) { drawLine(gridColor, Offset(x, 0f), Offset(x, size.height.toFloat()), 1f); x += gridPx }
-            var y = ((pan.y % gridPx) + gridPx) % gridPx
-            while (y < size.height) { drawLine(gridColor, Offset(0f, y), Offset(size.width.toFloat(), y), 1f); y += gridPx }
-        }
-        withTransform({ translate(pan.x, pan.y); scale(zoom, zoom, Offset.Zero) }) {
-            lines.forEachIndexed { i, line ->
-                val b = built[i] ?: return@forEachIndexed
-                val sel = selectedId == null || line.id == selectedId
-                val alpha = if (sel) 1f else 0.28f
-                val w = (line.widthDp * (if (selectedId != null && line.id == selectedId) 1.5f else 1f)).dp.toPx() / zoom
-                val effect = if (line.dashed) PathEffect.dashPathEffect(floatArrayOf(9.dp.toPx() / zoom, 7.dp.toPx() / zoom)) else null
-                if (b.colorBuckets != null) {
-                    b.colorBuckets.forEachIndexed { k, path ->
-                        if (!path.isEmpty) drawPath(path, ramp[k].copy(alpha = alpha), style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
-                } else {
-                    drawPath(b.path, line.color.copy(alpha = alpha), style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = effect))
+                } else if (terrainStyle != TerrainStyle.NONE && terrainImage != null) {
+                    // Fallback to overview image if dynamic provider unavailable
+                    val pTopLeft = g.project(terrainImage.bounds.maxLat, terrainImage.bounds.minLon)
+                    val pBottomRight = g.project(terrainImage.bounds.minLat, terrainImage.bounds.maxLon)
+                    val dstW = pBottomRight.x - pTopLeft.x
+                    val dstH = pBottomRight.y - pTopLeft.y
+                    if (dstW > 0f && dstH > 0f) {
+                        drawImage(
+                            image = terrainImage.bitmap,
+                            dstOffset = IntOffset(pTopLeft.x.roundToInt(), pTopLeft.y.roundToInt()),
+                            dstSize = IntSize(dstW.roundToInt(), dstH.roundToInt()),
+                            alpha = if (terrainStyle == TerrainStyle.SATELLITE) 0.95f else 0.88f,
+                        )
+                    }
+                }
+
+                // 2. GPS Runs with dynamic scaling as you zoom in
+                val zoomScale = zoom.pow(0.42f)
+                lines.forEachIndexed { i, line ->
+                    val b = built[i] ?: return@forEachIndexed
+                    val sel = selectedId == null || line.id == selectedId
+                    val alpha = if (sel) 1f else 0.28f
+                    val w = (line.widthDp * zoomScale * (if (selectedId != null && line.id == selectedId) 1.5f else 1f)).dp.toPx() / zoom
+                    val effect = if (line.dashed) PathEffect.dashPathEffect(floatArrayOf(9.dp.toPx() / zoom, 7.dp.toPx() / zoom)) else null
+                    if (b.colorBuckets != null) {
+                        b.colorBuckets.forEachIndexed { k, path ->
+                            if (!path.isEmpty) drawPath(path, ramp[k].copy(alpha = alpha), style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        }
+                    } else {
+                        drawPath(b.path, line.color.copy(alpha = alpha), style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = effect))
+                    }
+                }
+            }
+
+            // faint graticule
+            val metresPerPx = g.metresPerPx / zoom
+            val gridM = niceDistance(metresPerPx * 90f)
+            val gridPx = (gridM / metresPerPx).toFloat()
+            if (gridPx > 20f) {
+                var x = ((pan.x % gridPx) + gridPx) % gridPx
+                while (x < size.width) { drawLine(gridColor, Offset(x, 0f), Offset(x, size.height.toFloat()), 1f); x += gridPx }
+                var y = ((pan.y % gridPx) + gridPx) % gridPx
+                while (y < size.height) { drawLine(gridColor, Offset(0f, y), Offset(size.width.toFloat(), y), 1f); y += gridPx }
+            }
+
+            // Start & Finish Markers
+            val markerRadius = 6.dp.toPx()
+            for (m in markers) {
+                val p = g.project(m.lat, m.lon)
+                val c = Offset(p.x * zoom + pan.x, p.y * zoom + pan.y)
+                drawCircle(Color.White, markerRadius + 2.dp.toPx(), c)
+                drawCircle(m.color, markerRadius, c)
+            }
+
+            // Scale bar
+            val barM = niceDistance(metresPerPx * 70f)
+            val barPx = (barM / metresPerPx).toFloat()
+            val y = size.height - 14.dp.toPx()
+            val x0 = 12.dp.toPx()
+            drawLine(labelColor, Offset(x0, y), Offset(x0 + barPx, y), 2.dp.toPx(), StrokeCap.Round)
+            drawLine(labelColor, Offset(x0, y - 4.dp.toPx()), Offset(x0, y + 4.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
+            drawLine(labelColor, Offset(x0 + barPx, y - 4.dp.toPx()), Offset(x0 + barPx, y + 4.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
+            drawText(measurer.measure(scaleLabel(barM), TextStyle(fontSize = 10.sp, color = labelColor)), topLeft = Offset(x0, y - 20.dp.toPx()))
+        }
+
+        // Floating layer toggle pill
+        if (onStyleChange != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.90f))
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                listOf(TerrainStyle.NONE, TerrainStyle.TRAILS, TerrainStyle.TOPO, TerrainStyle.SATELLITE).forEach { style ->
+                    val active = terrainStyle == style
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent)
+                            .clickable { onStyleChange(style) }
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = style.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
-        for (m in markers) {
-            val p = g.project(m.lat, m.lon)
-            val c = Offset(p.x * zoom + pan.x, p.y * zoom + pan.y)
-            drawCircle(Color.White, 7.dp.toPx(), c)
-            drawCircle(m.color, 5.dp.toPx(), c)
-        }
-        // scale bar
-        val barM = niceDistance(metresPerPx * 70f)
-        val barPx = (barM / metresPerPx).toFloat()
-        val y = size.height - 14.dp.toPx()
-        val x0 = 12.dp.toPx()
-        drawLine(labelColor, Offset(x0, y), Offset(x0 + barPx, y), 2.dp.toPx(), StrokeCap.Round)
-        drawLine(labelColor, Offset(x0, y - 4.dp.toPx()), Offset(x0, y + 4.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
-        drawLine(labelColor, Offset(x0 + barPx, y - 4.dp.toPx()), Offset(x0 + barPx, y + 4.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
-        drawText(measurer.measure(scaleLabel(barM), TextStyle(fontSize = 10.sp, color = labelColor)), topLeft = Offset(x0, y - 20.dp.toPx()))
     }
 }
 
@@ -203,6 +333,12 @@ internal class MapGeometry(
         ((lon - lon0) * metresPerDegLon).toFloat() * scale + offsetX,
         ((lat0 - lat) * Geo.METRES_PER_DEGREE_LAT).toFloat() * scale + offsetY,
     )
+
+    fun unproject(x: Float, y: Float): Pair<Double, Double> {
+        val lon = lon0 + (x - offsetX) / (metresPerDegLon * scale)
+        val lat = lat0 - (y - offsetY) / (Geo.METRES_PER_DEGREE_LAT * scale)
+        return lat to lon
+    }
 
     class Built(val path: Path, val colorBuckets: List<Path>?)
 
@@ -244,13 +380,20 @@ internal class MapGeometry(
     }
 
     companion object {
-        fun build(lines: List<MapLine>, w: Float, h: Float, margin: Float): MapGeometry? {
+        fun build(lines: List<MapLine>, terrainBounds: TerrainBounds? = null, w: Float, h: Float, margin: Float): MapGeometry? {
             if (w <= 0f || h <= 0f) return null
             var minLat = 90.0; var maxLat = -90.0; var minLon = 180.0; var maxLon = -180.0
             var any = false
             for (l in lines) for (i in l.lat.indices) {
                 any = true
                 minLat = min(minLat, l.lat[i]); maxLat = max(maxLat, l.lat[i]); minLon = min(minLon, l.lon[i]); maxLon = max(maxLon, l.lon[i])
+            }
+            if (!any && terrainBounds != null) {
+                any = true
+                minLat = terrainBounds.minLat
+                maxLat = terrainBounds.maxLat
+                minLon = terrainBounds.minLon
+                maxLon = terrainBounds.maxLon
             }
             if (!any) return null
             val centreLat = (minLat + maxLat) / 2

@@ -8,6 +8,7 @@ import com.naryzach.skilog.data.db.AppDatabase
 import com.naryzach.skilog.data.io.DataManager
 import com.naryzach.skilog.data.net.OverpassClient
 import com.naryzach.skilog.data.repo.MountainRepository
+import com.naryzach.skilog.data.repo.TerrainRepository
 import com.naryzach.skilog.data.repo.SessionRepository
 import com.naryzach.skilog.data.settings.SecretStore
 import com.naryzach.skilog.data.settings.SettingsRepository
@@ -29,6 +30,7 @@ class AppContainer(context: Context) {
     val secrets = SecretStore(context)
     val sessions = SessionRepository(db)
     val mountains = MountainRepository(context, db.mountainDao())
+    val terrain = TerrainRepository(context)
     val overpass = OverpassClient()
     val tracking = TrackingEngine(sessions, mountains, overpass, appScope, settingsSource = { settings.current() })
     val dataManager = DataManager(
