@@ -103,15 +103,18 @@ fun LapPanel(live: LiveState, settings: AppSettings, library: Library?, onOpenLa
             if (showResult) LapResultCard(lap.lastLapId, settings, library, onOpen = { onOpenLap(lap.lastLapId) }, onDismiss = { dismissed = lap.lastLapId })
             lap.message?.let { AppCard(color = MaterialTheme.colorScheme.errorContainer) { Text(it, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer) } }
             if (live.status == TrackStatus.RECORDING) {
-                FilledTonalButton({ TrackingController.armLap(context) }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp)) {
-                    Icon(Icons.Filled.Timer, null)
-                    Column(Modifier.padding(start = 10.dp)) {
-                        Text("Fast lap", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (settings.lapAutoStart) "Times the next run: starts when you set off" else "Starts timing as soon as you tap",
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
+                FilledTonalButton(
+                    onClick = { TrackingController.armLap(context) },
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Filled.Timer, null, Modifier.size(18.dp))
+                    Text("Fast lap", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
+                    Text(
+                        if (settings.lapAutoStart) " · times next run" else " · start timing",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                    )
                 }
             }
         }

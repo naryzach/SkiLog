@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -75,6 +77,7 @@ import com.naryzach.skilog.tracking.TrackStatus
 import com.naryzach.skilog.tracking.TrackingController
 import com.naryzach.skilog.ui.components.AppCard
 import com.naryzach.skilog.ui.components.ConfirmDialog
+import com.naryzach.skilog.ui.components.FitText
 import com.naryzach.skilog.ui.components.Fmt
 import com.naryzach.skilog.ui.components.Pill
 import com.naryzach.skilog.ui.components.SectionTitle
@@ -118,8 +121,8 @@ fun HomeScreen(
         Box(Modifier.padding(padding).fillMaxSize()) {
             when {
                 live.status == TrackStatus.INTERRUPTED -> InterruptedView(live, settings)
-                live.isActive || live.status == TrackStatus.FINISHING -> LiveView(live, settings, library, onOpenLap, onOpenMap)
-                else -> IdleView(library, settings, onOpenDay, onOpenDays, onOpenMap)
+                live.isActive || live.status == TrackStatus.FINISHING -> LiveView(live, settings, library, onOpenLap)
+                else -> IdleView(library, settings, onOpenDay, onOpenDays)
             }
         }
     }
@@ -137,7 +140,7 @@ fun HomeScreen(
 // =================================================================================================
 
 @Composable
-private fun IdleView(library: Library?, settings: AppSettings, onOpenDay: (String) -> Unit, onOpenDays: () -> Unit, onOpenMap: (String?) -> Unit) {
+private fun IdleView(library: Library?, settings: AppSettings, onOpenDay: (String) -> Unit, onOpenDays: () -> Unit) {
     val context = LocalContext.current
     val c = container()
     var hasLocation by remember { mutableStateOf(hasFineLocation(context)) }
@@ -193,18 +196,6 @@ private fun IdleView(library: Library?, settings: AppSettings, onOpenDay: (Strin
                     shape = RoundedCornerShape(16.dp),
                 ) {
                     Icon(Icons.Filled.PlayArrow, null); Text("Start tracking", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
-                }
-                OutlinedButton(
-                    onClick = { onOpenMap(here?.key) },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(50.dp),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Icon(Icons.Filled.Map, null, Modifier.size(20.dp))
-                    Text(
-                        if (here != null) "View ${here.name} trail map" else "View resort trail map",
-                        Modifier.padding(start = 8.dp),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
                 }
                 if (approximateOnly) Text(
                     "Only approximate location is allowed. SkiLog needs precise location to find runs and lifts: allow it in the phone's app settings.",
@@ -324,7 +315,6 @@ private fun LiveView(
     settings: AppSettings,
     library: Library?,
     onOpenLap: (Long) -> Unit,
-    onOpenMap: (String?) -> Unit,
 ) {
     val context = LocalContext.current
     val u = settings.units
@@ -335,9 +325,18 @@ private fun LiveView(
     val paused = live.status == TrackStatus.PAUSED
     val waiting = live.status == TrackStatus.WAITING_FOR_GPS
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         // ---- status ------------------------------------------------------------------------------------------
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             val label = when {
                 finishing -> "Saving…"
                 paused -> "Paused"
@@ -353,94 +352,125 @@ private fun LiveView(
             }
             Pill(label, color)
             GpsChip(live, now)
-            Box(Modifier.weight(1f))
+            if (live.mountainName.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f, fill = false)) {
+                    Icon(Icons.Filled.Place, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        live.mountainName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
             Text(Units.clock(live.elapsedMs(now)), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold)
-        }
-        if (live.mountainName.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Place, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-            Text(" ${live.mountainName}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (finishing) LinearProgressIndicator(Modifier.fillMaxWidth())
 
-        OutlinedButton(
-            onClick = { onOpenMap(live.mountainKey.ifBlank { null }) },
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
-        ) {
-            Icon(Icons.Filled.Map, null, Modifier.size(20.dp))
-            Text(
-                if (live.mountainName.isNotBlank()) "View ${live.mountainName} trail map" else "View trail map & live position",
-                Modifier.padding(start = 8.dp),
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-
-        // ---- fast lap: the timer takes the top of the screen while one is running ---------------------------------
-        if (live.lap.phase != LapPhase.NONE) LapPanel(live, settings, library, onOpenLap)
-
-        // ---- speed --------------------------------------------------------------------------------------------
-        AppCard(shape = RoundedCornerShape(24.dp)) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                val speed = if (paused || waiting) 0.0 else live.speedMps
-                Text(Units.num(Units.speedValue(speed, u), 0), style = MaterialTheme.typography.displayLarge.copy(fontSize = 96.sp, lineHeight = 100.sp, fontFeatureSettings = "tnum"), fontWeight = FontWeight.Black)
-                Text(Units.speedLabel(u), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!live.altM.isNaN()) Text("Altitude ${Units.height(live.altM, u)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        // ---- speed (or fast lap when active/armed) dynamically takes remaining vertical height ---------------
+        if (live.lap.phase != LapPhase.NONE) {
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                LapPanel(live, settings, library, onOpenLap)
+            }
+        } else {
+            AppCard(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                shape = RoundedCornerShape(22.dp),
+            ) {
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    val speed = if (paused || waiting) 0.0 else live.speedMps
+                    FitText(
+                        Units.num(Units.speedValue(speed, u), 0),
+                        MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 80.sp,
+                            lineHeight = 84.sp,
+                            fontWeight = FontWeight.Black,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        minSize = 44.sp,
+                    )
+                    Text(Units.speedLabel(u), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!live.altM.isNaN()) {
+                        Text(
+                            "Altitude ${Units.height(live.altM, u)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
             }
         }
 
         live.message?.let {
             AppCard(color = MaterialTheme.colorScheme.errorContainer) {
-                Text(it, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(it, Modifier.padding(10.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
             }
         }
 
-        // ---- numbers ------------------------------------------------------------------------------------------
+        // ---- numbers (compact 2x3 grid) ----------------------------------------------------------------------
         StatGrid(
             listOf(
-                { m -> StatTile("Runs", "${st.runCount}", m, accent = MaterialTheme.extra.run) },
-                { m -> StatTile("Vertical", Units.height(st.verticalM, u), m) },
-                { m -> StatTile("Distance", Units.distance(st.distanceM, u), m) },
-                { m -> StatTile("Top speed", if (st.topSpeed > 0) Units.speed(st.topSpeed, u) else "–", m) },
-                { m -> StatTile("Lifts", "${st.liftCount}", m, accent = MaterialTheme.extra.lift) },
-                { m -> StatTile("Avg run speed", if (st.avgSpeed > 0) Units.speed(st.avgSpeed, u) else "–", m) },
+                { m -> StatTile("Runs", "${st.runCount}", m, accent = MaterialTheme.extra.run, compact = true) },
+                { m -> StatTile("Vertical", Units.height(st.verticalM, u), m, compact = true) },
+                { m -> StatTile("Distance", Units.distance(st.distanceM, u), m, compact = true) },
+                { m -> StatTile("Top speed", if (st.topSpeed > 0) Units.speed(st.topSpeed, u) else "–", m, compact = true) },
+                { m -> StatTile("Lifts", "${st.liftCount}", m, accent = MaterialTheme.extra.lift, compact = true) },
+                { m -> StatTile("Avg speed", if (st.avgSpeed > 0) Units.speed(st.avgSpeed, u) else "–", m, compact = true) },
             ),
+            perRow = 3,
+            spacing = 8.dp,
         )
+
+        // ---- last run summary (compact row) -----------------------------------------------------------------
         live.lastRun?.let { r ->
-            AppCard {
-                Column(Modifier.padding(14.dp)) {
-                    Text("Last run", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        "${Units.height(r.verticalM, u)} down · ${Units.distanceShort(r.distanceM, u)} · ${Units.duration(r.durationMs)}",
-                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                    )
-                    Text("Top ${Units.speed(r.maxSpeed, u)} · average ${Units.speed(r.avgSpeed, u)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            AppCard(shape = RoundedCornerShape(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text("Last run", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "${Units.height(r.verticalM, u)} down · ${Units.distanceShort(r.distanceM, u)} · ${Units.duration(r.durationMs)}",
+                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Text("Top ${Units.speed(r.maxSpeed, u)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
 
-        // ---- fast lap button and the last lap ----------------------------------------------------------------
-        if (live.lap.phase == LapPhase.NONE && !finishing && !paused && !waiting) LapPanel(live, settings, library, onOpenLap)
+        // ---- fast lap button (if not already running) --------------------------------------------------------
+        if (live.lap.phase == LapPhase.NONE && !finishing && !paused && !waiting) {
+            LapPanel(live, settings, library, onOpenLap)
+        }
 
         // ---- controls ------------------------------------------------------------------------------------------
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = { if (paused) TrackingController.resume(context) else TrackingController.pause(context) },
-                enabled = !finishing, modifier = Modifier.weight(1f).height(54.dp), shape = RoundedCornerShape(16.dp),
+                enabled = !finishing, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(14.dp),
             ) {
-                Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, null); Text(if (paused) "Resume" else "Pause", Modifier.padding(start = 6.dp))
+                Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, null)
+                Text(if (paused) "Resume" else "Pause", Modifier.padding(start = 6.dp))
             }
             Button(
-                onClick = { confirmStop = true }, enabled = !finishing, modifier = Modifier.weight(1f).height(54.dp), shape = RoundedCornerShape(16.dp),
+                onClick = { confirmStop = true }, enabled = !finishing, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
             ) {
-                Icon(Icons.Filled.Stop, null); Text("Stop", Modifier.padding(start = 6.dp))
+                Icon(Icons.Filled.Stop, null)
+                Text("Stop", Modifier.padding(start = 6.dp))
             }
         }
-        Text(
-            "You can lock the phone and put it in your pocket. SkiLog keeps recording and the notification shows your runs.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
     }
 
     if (confirmStop) ConfirmDialog(

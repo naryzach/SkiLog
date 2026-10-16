@@ -126,23 +126,31 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun StatTile(label: String, value: String, modifier: Modifier = Modifier, sub: String? = null, onClick: (() -> Unit)? = null, accent: Color? = null) {
+fun StatTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    sub: String? = null,
+    onClick: (() -> Unit)? = null,
+    accent: Color? = null,
+    compact: Boolean = false,
+) {
     val content: @Composable ColumnScope.() -> Unit = {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            FitText(value, MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum", color = accent ?: MaterialTheme.colorScheme.onSurface))
+        Column(Modifier.padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 8.dp else 12.dp)) {
+            Text(label, style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            FitText(value, (if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge).copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum", color = accent ?: MaterialTheme.colorScheme.onSurface))
             if (sub != null) Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
-    AppCard(modifier, onClick, shape = RoundedCornerShape(16.dp), content = content)
+    AppCard(modifier, onClick, shape = RoundedCornerShape(if (compact) 14.dp else 16.dp), content = content)
 }
 
 /** Tiles in rows of [perRow]; a short last row is padded so tiles keep one size. */
 @Composable
-fun StatGrid(tiles: List<@Composable (Modifier) -> Unit>, modifier: Modifier = Modifier, perRow: Int = 2) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+fun StatGrid(tiles: List<@Composable (Modifier) -> Unit>, modifier: Modifier = Modifier, perRow: Int = 2, spacing: Dp = 10.dp) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(spacing)) {
         tiles.chunked(perRow).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(spacing), modifier = Modifier.fillMaxWidth()) {
                 row.forEach { tile -> tile(Modifier.weight(1f)) }
                 repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
