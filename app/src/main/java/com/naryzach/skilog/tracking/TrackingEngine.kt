@@ -74,6 +74,10 @@ data class LiveState(
     val sport: Sport = Sport.SKI,
     val startTime: Long = 0L,
     val mountainName: String = "",
+    val mountainKey: String = "",
+    val latitude: Double = Double.NaN,
+    val longitude: Double = Double.NaN,
+    val bearing: Float = Float.NaN,
     val activity: Activity = Activity.RESTING,
     val stats: SessionStats = SessionStats(),
     val lastRun: Segment? = null,
@@ -200,6 +204,7 @@ class TrackingEngine(
         publish(
             LiveState(
                 status = TrackStatus.WAITING_FOR_GPS, sessionId = s.id, sport = sport, startTime = now, hasBarometer = hasBarometer,
+                mountainName = s.mountainName, mountainKey = s.mountainKey,
             ),
         )
     }
@@ -397,7 +402,14 @@ class TrackingEngine(
         var st = _state.value
         if (st.status == TrackStatus.WAITING_FOR_GPS && (acc.isNaN() || acc <= 30f)) st = st.copy(status = TrackStatus.RECORDING)
         // the speed shown comes from the analysis (it can tell a believable GPS speed from a bogus one), so it is not set here
-        st = st.copy(lastFixAt = clock(), fixCount = builder.size, accuracyM = acc)
+        st = st.copy(
+            lastFixAt = clock(),
+            fixCount = builder.size,
+            accuracyM = acc,
+            latitude = lat,
+            longitude = lon,
+            bearing = if (!bearing.isNaN()) bearing else st.bearing,
+        )
         _state.value = st
         flushPending(force = false)
         trackMountain(lat, lon)
@@ -489,7 +501,7 @@ class TrackingEngine(
         val named = s.withMountain(m, manual = false)
         session = named
         db { sessions.saveLive(named) }
-        publish(_state.value.copy(mountainName = m.name))
+        publish(_state.value.copy(mountainName = m.name, mountainKey = m.key))
     }
 
     // ---- finishing ----------------------------------------------------------------------------------
@@ -563,7 +575,7 @@ class TrackingEngine(
             publish(
                 LiveState(
                     status = TrackStatus.INTERRUPTED, sessionId = s.id, sport = Sport.entries.firstOrNull { it.name == s.sport } ?: Sport.SKI,
-                    startTime = s.startTime, mountainName = s.mountainName, activity = Activity.RESTING, stats = a.stats,
+                    startTime = s.startTime, mountainName = s.mountainName, mountainKey = s.mountainKey, activity = Activity.RESTING, stats = a.stats,
                     lastFixAt = track.endTime, fixCount = track.size, message = "SkiLog was closed while recording.",
                 ),
             )

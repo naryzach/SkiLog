@@ -90,6 +90,8 @@ fun TrackMap(
     modifier: Modifier = Modifier,
     height: Dp = 280.dp,
     markers: List<MapMarker> = emptyList(),
+    currentLocation: Pair<Double, Double>? = null,
+    currentBearing: Float? = null,
     colorBySpeed: Boolean = false,
     topSpeed: Double = 25.0,
     selectedId: Int? = null,
@@ -97,6 +99,7 @@ fun TrackMap(
     terrainImage: TerrainImage? = null,
     terrainStyle: TerrainStyle = TerrainStyle.NONE,
     onStyleChange: ((TerrainStyle) -> Unit)? = null,
+    recenterTrigger: Long = 0L,
     scaleLabel: (Double) -> String = { "${it.toInt()} m" },
 ) {
     val repo = terrainRepo ?: runCatching { container().terrain }.getOrNull()
@@ -111,8 +114,8 @@ fun TrackMap(
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (terrainStyle != TerrainStyle.NONE) 0.20f else 0.5f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    val geo = remember(lines, terrainImage?.bounds, size) {
-        MapGeometry.build(lines, terrainImage?.bounds, size.width.toFloat(), size.height.toFloat(), 18f)
+    val geo = remember(lines, terrainImage?.bounds, size, currentLocation) {
+        MapGeometry.build(lines, terrainImage?.bounds, size.width.toFloat(), size.height.toFloat(), 18f, centerLocation = currentLocation)
     }
     val ramp = remember(extra) { (0 until SPEED_BUCKETS).map { rampColor(extra.speedRamp, it / (SPEED_BUCKETS - 1f)) } }
     val built = remember(geo, colorBySpeed, topSpeed) { lines.map { geo?.paths(it, colorBySpeed, topSpeed) } }
@@ -126,7 +129,19 @@ fun TrackMap(
         zoom = z; pan = p
     }
 
-    Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(18.dp)).background(bg)) {
+    // Recenter on user's current GPS position when triggered
+    LaunchedEffect(recenterTrigger) {
+        if (recenterTrigger == 0L) return@LaunchedEffect
+        val loc = currentLocation ?: return@LaunchedEffect
+        val g = geo ?: return@LaunchedEffect
+        val p = g.project(loc.first, loc.second)
+        val targetZoom = max(zoom, 4f)
+        zoom = targetZoom
+        pan = Offset(size.width / 2f - p.x * targetZoom, size.height / 2f - p.y * targetZoom)
+    }
+
+    val boxModifier = if (height == Dp.Unspecified) modifier.fillMaxSize() else modifier.fillMaxWidth().height(height)
+    Box(boxModifier.clip(RoundedCornerShape(18.dp)).background(bg)) {
         Canvas(
             Modifier.fillMaxSize()
                 .onSizeChanged { size = it }
@@ -260,6 +275,33 @@ fun TrackMap(
                 drawCircle(m.color, markerRadius, c)
             }
 
+            // Current user location
+            if (currentLocation != null) {
+                val p = g.project(currentLocation.first, currentLocation.second)
+                val c = Offset(p.x * zoom + pan.x, p.y * zoom + pan.y)
+                drawCircle(Color(0x332196F3), 18.dp.toPx(), c)
+                drawCircle(Color.White, 9.dp.toPx(), c)
+                drawCircle(Color(0xFF2196F3), 6.5f.dp.toPx(), c)
+
+                if (currentBearing != null && !currentBearing.isNaN()) {
+                    val angleRad = Math.toRadians((currentBearing - 90).toDouble())
+                    val tipDist = 14.dp.toPx()
+                    val tip = Offset(c.x + tipDist * cos(angleRad).toFloat(), c.y + tipDist * Math.sin(angleRad).toFloat())
+                    val base1Rad = angleRad + Math.toRadians(140.0)
+                    val base2Rad = angleRad - Math.toRadians(140.0)
+                    val bDist = 8.dp.toPx()
+                    val b1 = Offset(c.x + bDist * cos(base1Rad).toFloat(), c.y + bDist * Math.sin(base1Rad).toFloat())
+                    val b2 = Offset(c.x + bDist * cos(base2Rad).toFloat(), c.y + bDist * Math.sin(base2Rad).toFloat())
+                    val headingPath = Path().apply {
+                        moveTo(tip.x, tip.y)
+                        lineTo(b1.x, b1.y)
+                        lineTo(b2.x, b2.y)
+                        close()
+                    }
+                    drawPath(headingPath, Color(0xFF2196F3))
+                }
+            }
+
             // Scale bar
             val barM = niceDistance(metresPerPx * 70f)
             val barPx = (barM / metresPerPx).toFloat()
@@ -380,7 +422,14 @@ internal class MapGeometry(
     }
 
     companion object {
-        fun build(lines: List<MapLine>, terrainBounds: TerrainBounds? = null, w: Float, h: Float, margin: Float): MapGeometry? {
+        fun build(
+            lines: List<MapLine>,
+            terrainBounds: TerrainBounds? = null,
+            w: Float,
+            h: Float,
+            margin: Float,
+            centerLocation: Pair<Double, Double>? = null,
+        ): MapGeometry? {
             if (w <= 0f || h <= 0f) return null
             var minLat = 90.0; var maxLat = -90.0; var minLon = 180.0; var maxLon = -180.0
             var any = false
@@ -388,12 +437,21 @@ internal class MapGeometry(
                 any = true
                 minLat = min(minLat, l.lat[i]); maxLat = max(maxLat, l.lat[i]); minLon = min(minLon, l.lon[i]); maxLon = max(maxLon, l.lon[i])
             }
-            if (!any && terrainBounds != null) {
+            if (terrainBounds != null) {
                 any = true
-                minLat = terrainBounds.minLat
-                maxLat = terrainBounds.maxLat
-                minLon = terrainBounds.minLon
-                maxLon = terrainBounds.maxLon
+                minLat = min(minLat, terrainBounds.minLat)
+                maxLat = max(maxLat, terrainBounds.maxLat)
+                minLon = min(minLon, terrainBounds.minLon)
+                maxLon = max(maxLon, terrainBounds.maxLon)
+            }
+            if (!any && centerLocation != null) {
+                any = true
+                val dLat = 1500.0 / Geo.METRES_PER_DEGREE_LAT
+                val dLon = 1500.0 / Geo.metresPerDegreeLon(centerLocation.first).coerceAtLeast(1000.0)
+                minLat = centerLocation.first - dLat
+                maxLat = centerLocation.first + dLat
+                minLon = centerLocation.second - dLon
+                maxLon = centerLocation.second + dLon
             }
             if (!any) return null
             val centreLat = (minLat + maxLat) / 2

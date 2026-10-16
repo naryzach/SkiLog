@@ -8,6 +8,7 @@ import android.location.LocationManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,13 +22,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.DownhillSkiing
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsNotFixed
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Snowboarding
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -63,6 +67,7 @@ import com.naryzach.skilog.core.Mountain
 import com.naryzach.skilog.core.Units
 import com.naryzach.skilog.data.Library
 import com.naryzach.skilog.data.settings.AppSettings
+import com.naryzach.skilog.data.settings.Sport
 import com.naryzach.skilog.tracking.LapPhase
 import com.naryzach.skilog.tracking.LiveState
 import com.naryzach.skilog.tracking.NotificationText
@@ -84,7 +89,13 @@ import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(onOpenDay: (String) -> Unit, onOpenSettings: () -> Unit, onOpenDays: () -> Unit, onOpenLap: (Long) -> Unit) {
+fun HomeScreen(
+    onOpenDay: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenDays: () -> Unit,
+    onOpenLap: (Long) -> Unit,
+    onOpenMap: (String?) -> Unit,
+) {
     val c = container()
     val live by c.tracking.state.collectAsStateWithLifecycle()
     val library by c.library.collectAsStateWithLifecycle()
@@ -95,15 +106,20 @@ fun HomeScreen(onOpenDay: (String) -> Unit, onOpenSettings: () -> Unit, onOpenDa
         topBar = {
             TopAppBar(
                 title = { Text("SkiLog", fontWeight = FontWeight.Bold) },
-                actions = { IconButton(onOpenSettings) { Icon(Icons.Filled.Settings, "Settings") } },
+                actions = {
+                    IconButton(onClick = { onOpenMap(live.mountainKey.ifBlank { null }) }) {
+                        Icon(Icons.Filled.Map, "Trail map")
+                    }
+                    IconButton(onOpenSettings) { Icon(Icons.Filled.Settings, "Settings") }
+                },
             )
         },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when {
                 live.status == TrackStatus.INTERRUPTED -> InterruptedView(live, settings)
-                live.isActive || live.status == TrackStatus.FINISHING -> LiveView(live, settings, library, onOpenLap)
-                else -> IdleView(library, settings, onOpenDay, onOpenDays)
+                live.isActive || live.status == TrackStatus.FINISHING -> LiveView(live, settings, library, onOpenLap, onOpenMap)
+                else -> IdleView(library, settings, onOpenDay, onOpenDays, onOpenMap)
             }
         }
     }
@@ -121,7 +137,7 @@ fun HomeScreen(onOpenDay: (String) -> Unit, onOpenSettings: () -> Unit, onOpenDa
 // =================================================================================================
 
 @Composable
-private fun IdleView(library: Library?, settings: AppSettings, onOpenDay: (String) -> Unit, onOpenDays: () -> Unit) {
+private fun IdleView(library: Library?, settings: AppSettings, onOpenDay: (String) -> Unit, onOpenDays: () -> Unit, onOpenMap: (String?) -> Unit) {
     val context = LocalContext.current
     val c = container()
     var hasLocation by remember { mutableStateOf(hasFineLocation(context)) }
@@ -152,11 +168,21 @@ private fun IdleView(library: Library?, settings: AppSettings, onOpenDay: (Strin
         // ---- start -----------------------------------------------------------------------------------------
         AppCard(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(24.dp)) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Filled.DownhillSkiing, null, Modifier.size(30.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text("Ready to ${settings.sport.noun}?", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
                 val here = nearby
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(
+                        if (settings.sport == Sport.SNOWBOARD) Icons.Filled.Snowboarding else Icons.Filled.DownhillSkiing,
+                        null,
+                        Modifier.size(30.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Text(
+                        "Ready to ${if (settings.sport == Sport.SNOWBOARD) "ride" else "ski"}?",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
                 Text(
                     if (here != null) "You're near ${here.name}." else "Start when you reach the mountain. Runs, lifts and your mountain are worked out for you.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
@@ -167,6 +193,18 @@ private fun IdleView(library: Library?, settings: AppSettings, onOpenDay: (Strin
                     shape = RoundedCornerShape(16.dp),
                 ) {
                     Icon(Icons.Filled.PlayArrow, null); Text("Start tracking", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
+                }
+                OutlinedButton(
+                    onClick = { onOpenMap(here?.key) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(50.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Icon(Icons.Filled.Map, null, Modifier.size(20.dp))
+                    Text(
+                        if (here != null) "View ${here.name} trail map" else "View resort trail map",
+                        Modifier.padding(start = 8.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
                 if (approximateOnly) Text(
                     "Only approximate location is allowed. SkiLog needs precise location to find runs and lifts: allow it in the phone's app settings.",
@@ -281,7 +319,13 @@ private fun InterruptedView(live: LiveState, settings: AppSettings) {
 // =================================================================================================
 
 @Composable
-private fun LiveView(live: LiveState, settings: AppSettings, library: Library?, onOpenLap: (Long) -> Unit) {
+private fun LiveView(
+    live: LiveState,
+    settings: AppSettings,
+    library: Library?,
+    onOpenLap: (Long) -> Unit,
+    onOpenMap: (String?) -> Unit,
+) {
     val context = LocalContext.current
     val u = settings.units
     val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(1000) } }
@@ -317,6 +361,19 @@ private fun LiveView(live: LiveState, settings: AppSettings, library: Library?, 
             Text(" ${live.mountainName}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (finishing) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+        OutlinedButton(
+            onClick = { onOpenMap(live.mountainKey.ifBlank { null }) },
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            Icon(Icons.Filled.Map, null, Modifier.size(20.dp))
+            Text(
+                if (live.mountainName.isNotBlank()) "View ${live.mountainName} trail map" else "View trail map & live position",
+                Modifier.padding(start = 8.dp),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
 
         // ---- fast lap: the timer takes the top of the screen while one is running ---------------------------------
         if (live.lap.phase != LapPhase.NONE) LapPanel(live, settings, library, onOpenLap)
