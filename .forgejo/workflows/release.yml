@@ -1,0 +1,39 @@
+name: Release (iOS)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  ios:
+    name: Build and publish IPA
+    runs-on: macos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build and package IPA
+        run: |
+          mkdir -p build/Payload
+          DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun xcodebuild -project SkiLog.xcodeproj -scheme SkiLog -destination "generic/platform=iOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO -configuration Release build
+          APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData/SkiLog-*/Build/Products/Release-iphoneos -name "SkiLog.app" | head -n 1)
+          cp -r "$APP_PATH" build/Payload/
+          codesign --force --deep --sign - build/Payload/SkiLog.app
+          (cd build && zip -r SkiLog.ipa Payload)
+
+      - name: Publish the release
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+          FORGEJO_API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          if [ "$TAG" = "main" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="v1.0.0"
+          fi
+          mkdir -p out
+          cp build/SkiLog.ipa out/SkiLog-v1.0.0.ipa
+          (cd out && shasum -a 256 * > SHA256SUMS)
+          echo "SkiLog v1.0.0 for iOS (Swift rewrite). Sideloadable .ipa package with ski days logging, live GPS/speedometer tracker HUD, ski resort catalog, and season vertical drop analytics." > out/notes.md
+          bash .forgejo/publish-release.sh "$TAG" "SkiLog v1.0.0 (iOS)" out/notes.md out/SkiLog-v1.0.0.ipa out/SHA256SUMS
