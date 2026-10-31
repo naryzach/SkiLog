@@ -2,19 +2,29 @@ name: Release
 
 # Push a tag such as v1.2.0 to build, sign and publish a versioned release of SkiLog. The tag must equal versionName in app/build.gradle.kts.
 # You can also start it from any browser: Releases > New release, with a new tag name, creates the tag and this workflow does the rest.
+# Actions > Release > Run workflow builds an existing tag again (for example to add a file a newer version of this workflow publishes);
+# same-named files of that version are replaced, files of other versions are never touched.
 #
 # Nothing here depends on a developer's PC. It runs on the homelab runner (label "linux": JDK 21 and the Android SDK are installed there)
 # and signs with the sideload key kept in the owner's Actions secrets (Forgejo > Settings > Actions > Secrets, at the user level so every
 # app shares them): SIDELOAD_KEYSTORE_B64 (the keystore file, base64), SIDELOAD_KEYSTORE_PASSWORD, SIDELOAD_KEY_ALIAS, SIDELOAD_KEY_PASSWORD.
-# Without them the job stops before building, and it never publishes a release that is signed with any other key.
+# Without them the job stops before building, and it never publishes a file that is signed with any other key.
+# The bundle for Google Play is not made here: it is signed with the app's own upload key, which stays with its owner.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and release again (for example v1.2.0)'
+        required: true
 
 env:
   # SHA-256 of the certificate the installed copies are signed with: the Android debug key every sideloaded build has used, so a new release
   # installs over the old one. A build signed with any other key is refused.
   EXPECTED_CERT: "A4:5B:D1:A1:77:85:20:01:14:4E:C4:87:9E:3B:45:10:0E:F8:C0:79:D7:5D:E6:9B:07:AF:4D:6A:6E:D9:AB:84"
+  # the tag being released: the one pushed, or the one typed into "Run workflow"
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
   release:
@@ -24,12 +34,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
           fetch-depth: 0   # the release notes list the commits since the previous tag
 
       - name: Check the tag matches the app version
         run: |
           VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
-          [ "v$VERSION" = "${{ github.ref_name }}" ] || { echo "tag ${{ github.ref_name }} does not match versionName $VERSION"; exit 1; }
+          [ "v$VERSION" = "$TAG" ] || { echo "tag $TAG does not match versionName $VERSION"; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Install the signing key
@@ -48,22 +59,24 @@ jobs:
           esc() { printf '%s' "${1//\\/\\\\}"; }
           printf 'storeFile=keystore/sideload.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$(esc "$KEYSTORE_PASSWORD")" "$(esc "$KEY_ALIAS")" "$(esc "$KEY_PASSWORD")" > keystore.properties
-          # for apps that sign the release with the debug key: Android Gradle Plugin looks for debug.keystore in ANDROID_USER_HOME
+          # for the debug builds, and for apps that sign the release with the debug key: Android Gradle Plugin looks for debug.keystore in ANDROID_USER_HOME
           cp keystore/sideload.jks android-home/debug.keystore
           echo "ANDROID_USER_HOME=$PWD/android-home" >> "$GITHUB_ENV"
           chmod 600 keystore.properties keystore/sideload.jks android-home/debug.keystore
 
-      - name: Test and build the release APK
-        run: sh ./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx2g -Dorg.gradle.workers.max=2 :app:testDebugUnitTest :app:assembleRelease
+      - name: Test and build the release and debug APKs
+        run: sh ./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx2g -Dorg.gradle.workers.max=2 :app:testDebugUnitTest :app:assembleRelease :app:assembleDebug
 
-      - name: Check the APK is signed with the expected key
+      - name: Check the APKs are signed with the expected key
         run: |
-          APK=app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           want=$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr 'A-F' 'a-f')
-          got=$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
-          echo "expected $want"; echo "apk      $got"
-          [ "$got" = "$want" ] || { echo "signed with an unexpected certificate: refusing to publish"; exit 1; }
+          echo "expected $want"
+          for APK in app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/debug/app-debug.apk; do
+            got=$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+            echo "$got  $APK"
+            [ "$got" = "$want" ] || { echo "signed with an unexpected certificate: refusing to publish"; exit 1; }
+          done
 
       - name: Publish the release
         env:
@@ -73,23 +86,22 @@ jobs:
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk "out/SkiLog-$VERSION.apk"
-          FILES="out/SkiLog-$VERSION.apk"
-          if [ -f app/build/outputs/mapping/release/mapping.txt ]; then
-            cp app/build/outputs/mapping/release/mapping.txt "out/SkiLog-$VERSION-mapping.txt"
-            FILES="$FILES out/SkiLog-$VERSION-mapping.txt"
-          fi
+          cp app/build/outputs/apk/debug/app-debug.apk "out/SkiLog-$VERSION-debug.apk"
+          [ ! -f app/build/outputs/mapping/release/mapping.txt ] || cp app/build/outputs/mapping/release/mapping.txt "out/SkiLog-$VERSION-mapping.txt"
+          FILES=$(ls out/*)
           (cd out && sha256sum * > SHA256SUMS)
-          PREV=$(git describe --tags --abbrev=0 "${{ github.ref_name }}^" 2>/dev/null || true)
+          PREV=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
           {
             echo "SkiLog $VERSION"
             echo
             echo "- Install: **SkiLog-$VERSION.apk**. It is signed with the same key as every earlier sideloaded build, so it updates an installed copy in place."
+            echo "- Debug build for testing: **SkiLog-$VERSION-debug.apk** (same key, so it installs over a debug copy)."
             echo "- Checksums (SHA-256) of the files in this release: SHA256SUMS"
             echo
             echo "Changes:"
-            git log --pretty='- %s' ${PREV:+$PREV..}"${{ github.ref_name }}" | head -60
+            git log --pretty='- %s' ${PREV:+$PREV..}"$TAG" | head -60
           } > notes.md
-          bash .forgejo/publish-release.sh "${{ github.ref_name }}" "SkiLog $VERSION" notes.md $FILES out/SHA256SUMS
+          bash .forgejo/publish-release.sh "$TAG" "SkiLog $VERSION" notes.md $FILES out/SHA256SUMS
 
       - name: Remove the key from the runner
         if: always()
