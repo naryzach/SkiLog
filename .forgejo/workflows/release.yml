@@ -17,6 +17,7 @@ on:
     inputs:
       tag:
         description: 'Existing tag to build and release again (for example v1.2.0)'
+        type: string
         required: true
 
 env:
