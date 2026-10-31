@@ -102,7 +102,9 @@ jobs:
             echo "Changes:"
             git log --pretty='- %s' ${PREV:+$PREV..}"$TAG" | head -60
           } > notes.md
-          bash .forgejo/publish-release.sh "$TAG" "SkiLog $VERSION" notes.md $FILES out/SHA256SUMS
+          # the script comes from the commit this workflow runs from, so a tag older than the script can be released again too
+          git show "$GITHUB_SHA:.forgejo/publish-release.sh" > publish-release.sh
+          bash publish-release.sh "$TAG" "SkiLog $VERSION" notes.md $FILES out/SHA256SUMS
 
       - name: Remove the key from the runner
         if: always()
