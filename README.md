@@ -3,6 +3,14 @@
 An Android app that tracks a ski day on your phone's GPS: runs, lifts, speed, vertical, distance, and which mountain you
 are at. Everything stays on the phone unless you back it up.
 
+<p>
+  <img src="docs/play-store/screenshots/05-record-ski.png" alt="Recording a ski day" width="200">
+  <img src="docs/play-store/screenshots/01-days.png" alt="Days" width="200">
+  <img src="docs/play-store/screenshots/02-day-detail.png" alt="Day detail" width="200">
+  <img src="docs/play-store/screenshots/03-stats.png" alt="Stats" width="200">
+  <img src="docs/play-store/screenshots/04-mountains.png" alt="Mountains" width="200">
+</p>
+
 ## What it does
 
 - **Tracks a day** from one tap, with the screen off and the phone in your pocket (foreground service, GPS every second,
@@ -60,23 +68,23 @@ Settings > Run & lift detection picks how small a run can be (about 10, 20 or 40
 ## Build and test
 
 ```
-set JAVA_HOME=C:\Users\ryang\.jdks\jbr-21.0.11
 gradlew.bat :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:bundleRelease
 ```
 
 - Package / application id `com.naryzach.skilog`; the debug build is `com.naryzach.skilog.debug` and installs next to the release one.
-  Android 8+ (minSdk 26), built for Android 16 (target and compile SDK 36), AGP 8.13, Kotlin 2.0.
+  Android 8+ (minSdk 26), built for Android 16 (target and compile SDK 36), AGP 9.4, Kotlin 2.2. Use JDK 21 (set `JAVA_HOME` if it is not the default); on Linux or macOS run `sh ./gradlew` instead of `gradlew.bat`.
 - The release build is shrunk with R8 and signed only when a key is configured (`keystore.properties`, see `RELEASING.md`, which also
   lists the Google Play steps). `PRIVACY.md` is a draft privacy policy. `SkiLog-debug.apk` in the project folder is a copy of the last debug build.
-- 146 unit tests: the segmenter (including 180 random simulated days and an accuracy check against a noise-free copy of the same
+- 154 unit tests: the segmenter (including 180 random simulated days and an accuracy check against a noise-free copy of the same
   day), the track codec, GPX, mountain matching against the real bundled list, analytics, units, altitude fusion, the
   notification wording (including the fast-lap states), auto-stop, the OpenStreetMap lookup, pinned self-signed HTTPS (against a
   local test server), and the fast-lap pieces (timing
   state machine, lap measuring and course matching, the extended track format).
-- `tools/` has the scripts used for testing: `sim_day.py` makes simulated ski days as GPX, `webdav_server.py` is a tiny NAS
-  stand-in, `decode_track.py` reads a track out of the app's database, `build_resorts.py` rebuilds `assets/resorts.tsv` from a Wikidata dump.
+- `tools/` has the scripts used for testing: `sim_day.py` makes simulated ski days as GPX, `decode_track.py` reads a track out of the app's database, `build_resorts.py` rebuilds `assets/resorts.tsv` from a Wikidata dump.
 
 ## Layout
+
+Source folders under `app/src/main/java/com/naryzach/skilog/`:
 
 ```
 core/       pure Kotlin: Segmenter, Lap (lap measuring, courses), Track + codec, Gpx, Mountains, Analytics, Units, Seasons
