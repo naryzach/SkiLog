@@ -21,3 +21,8 @@
 keystore.properties
 *.p12
 *.pepk
+
+# Never commit signing material, local config, build outputs or local data
+*.hprof
+*.db
+/dist/
