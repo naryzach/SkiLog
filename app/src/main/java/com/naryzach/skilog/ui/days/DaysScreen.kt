@@ -18,7 +18,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -29,6 +32,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -55,6 +60,7 @@ import com.naryzach.skilog.data.io.ImportMode
 import com.naryzach.skilog.data.settings.AppSettings
 import com.naryzach.skilog.data.db.SessionEntity
 import com.naryzach.skilog.ui.components.AppCard
+import com.naryzach.skilog.ui.components.ConfirmDialog
 import com.naryzach.skilog.ui.components.EmptyState
 import com.naryzach.skilog.ui.components.Fmt
 import com.naryzach.skilog.ui.components.ImportStatus
@@ -72,29 +78,58 @@ fun DaysScreen(onOpenDay: (String) -> Unit) {
     var mountain by remember { mutableStateOf<String?>(null) }
     val importer = rememberImporter()
     var importMenu by remember { mutableStateOf(false) }
+    var mergeMode by remember { mutableStateOf(false) }
+    var selectedForMerge by remember { mutableStateOf(emptySet<String>()) }
+    var confirmMerge by remember { mutableStateOf(false) }
+    var merging by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> -> importer.importFiles(uris) }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? -> if (uri != null) importer.importFolder(uri) }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Days") },
-                actions = {
-                    Box {
-                        IconButton({ importMenu = true }) { Icon(Icons.Filled.FileUpload, "Import days") }
-                        DropdownMenu(importMenu, { importMenu = false }) {
-                            DropdownMenuItem({ Text("Choose files…") }, { importMenu = false; filePicker.launch(arrayOf("*/*")) })
-                            DropdownMenuItem({ Text("Import a whole folder…") }, { importMenu = false; folderPicker.launch(null) })
+            if (mergeMode) {
+                TopAppBar(
+                    title = { Text(if (selectedForMerge.isEmpty()) "Select days to merge" else "${selectedForMerge.size} selected") },
+                    navigationIcon = {
+                        IconButton({ mergeMode = false; selectedForMerge = emptySet() }) {
+                            Icon(Icons.Filled.Close, "Cancel merge")
                         }
-                    }
-                },
-            )
+                    },
+                    actions = {
+                        TextButton(
+                            onClick = { confirmMerge = true },
+                            enabled = selectedForMerge.size >= 2 && !merging,
+                        ) { Text("Merge") }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("Days") },
+                    actions = {
+                        if ((library?.sessions?.size ?: 0) >= 2) {
+                            IconButton({ mergeMode = true; selectedForMerge = emptySet() }) {
+                                Icon(Icons.AutoMirrored.Filled.CallMerge, "Merge days")
+                            }
+                        }
+                        Box {
+                            IconButton({ importMenu = true }) { Icon(Icons.Filled.FileUpload, "Import days") }
+                            DropdownMenu(importMenu, { importMenu = false }) {
+                                DropdownMenuItem({ Text("Choose files…") }, { importMenu = false; filePicker.launch(arrayOf("*/*")) })
+                                DropdownMenuItem({ Text("Import a whole folder…") }, { importMenu = false; folderPicker.launch(null) })
+                            }
+                        }
+                    },
+                )
+            }
         },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         val lib = library
         Column(Modifier.padding(padding).fillMaxSize()) {
             ImportStatus(importer)
+            if (merging) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (lib == null) return@Column
             if (lib.sessions.isEmpty()) {
                 EmptyState(
@@ -124,25 +159,83 @@ fun DaysScreen(onOpenDay: (String) -> Unit) {
                             )
                         }
                     }
-                    items(list, key = { it.id }) { s -> DayRow(s, lib.settings, onClick = { onOpenDay(s.id) }) }
+                    items(list, key = { it.id }) { s ->
+                        val isSelected = s.id in selectedForMerge
+                        DayRow(
+                            s = s,
+                            settings = lib.settings,
+                            selected = mergeMode && isSelected,
+                            showTimeRange = mergeMode,
+                            onClick = {
+                                if (mergeMode) {
+                                    selectedForMerge = if (isSelected) selectedForMerge - s.id else selectedForMerge + s.id
+                                } else {
+                                    onOpenDay(s.id)
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (confirmMerge) {
+        val picked = library?.sessions?.filter { it.id in selectedForMerge }?.sortedBy { it.startTime }.orEmpty()
+        ConfirmDialog(
+            title = "Merge ${picked.size} recordings?",
+            message = "SkiLog will combine their GPS tracks, runs, lifts and fast laps into a single day and remove the extra entries.",
+            confirmLabel = "Merge",
+            onConfirm = {
+                confirmMerge = false
+                if (picked.size >= 2) {
+                    scope.launch {
+                        merging = true
+                        val cfg = SegmenterConfig.forSensitivity(c.settings.current().sensitivity)
+                        val merged = c.sessions.merge(picked.first().id, picked.drop(1).map { it.id }, cfg)
+                        merging = false
+                        mergeMode = false
+                        selectedForMerge = emptySet()
+                        snackbar.showSnackbar(
+                            if (merged != null) "Merged into one day (${merged.runCount} runs, ${merged.liftCount} lifts)"
+                            else "Couldn't merge those recordings.",
+                        )
+                    }
+                }
+            },
+            onDismiss = { confirmMerge = false },
+        )
     }
 }
 
 /** One day in a list: a date badge, where, and the headline numbers. */
 @Composable
-fun DayRow(s: SessionEntity, settings: AppSettings, onClick: () -> Unit) {
+fun DayRow(
+    s: SessionEntity,
+    settings: AppSettings,
+    selected: Boolean = false,
+    showTimeRange: Boolean = false,
+    onClick: () -> Unit,
+) {
     val u = settings.units
-    AppCard(onClick = onClick, shape = RoundedCornerShape(16.dp)) {
+    AppCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+    ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(
-                Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+                Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)).background(
+                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+                ),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
-                Text("${s.date.dayOfMonth}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                Text(Fmt.month(s.date), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                if (selected) {
+                    Icon(Icons.Filled.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary)
+                } else {
+                    Text("${s.date.dayOfMonth}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text(Fmt.month(s.date), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
             }
             Column(Modifier.weight(1f)) {
                 Text(s.displayTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -150,10 +243,13 @@ fun DayRow(s: SessionEntity, settings: AppSettings, onClick: () -> Unit) {
                     "${Fmt.count(s.runCount, "run")} · ${Units.height(s.verticalM, u)} · ${Units.distance(s.distanceM, u)}",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    "${Fmt.relativeDay(s.date)} · ${Units.duration(s.elapsedMs)}",
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                )
+                val subtitle = if (showTimeRange) {
+                    val z = s.zone
+                    "${Fmt.time(s.startTime, z)} – ${s.endTime?.let { Fmt.time(it, z) } ?: "…"} · ${Units.duration(s.elapsedMs)}"
+                } else {
+                    "${Fmt.relativeDay(s.date)} · ${Units.duration(s.elapsedMs)}"
+                }
+                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(Units.num(Units.speedValue(s.topSpeed, u), 0), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)

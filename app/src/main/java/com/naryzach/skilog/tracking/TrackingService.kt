@@ -260,11 +260,13 @@ class TrackingService : Service() {
         val before = lastLapPhase
         lastLapPhase = phase
         setHighRate(phase != LapPhase.NONE)
-        when {
-            phase == LapPhase.ARMED -> buzz(80)
-            phase == LapPhase.ACTIVE && before != LapPhase.ACTIVE -> buzz(350)
-            before == LapPhase.ACTIVE && phase == LapPhase.NONE -> buzz(120, 100, 120)
-            before == LapPhase.ARMED && phase == LapPhase.NONE -> buzz(60)
+        if (phase != before) {
+            when {
+                phase == LapPhase.ARMED -> buzz(80)
+                phase == LapPhase.ACTIVE && before != LapPhase.ACTIVE -> buzz(350)
+                before == LapPhase.ACTIVE && phase == LapPhase.NONE -> buzz(120, 100, 120)
+                before == LapPhase.ARMED && phase == LapPhase.NONE -> buzz(60)
+            }
         }
         val st = engine.state.value
         if (st.status != TrackStatus.IDLE && st.status != TrackStatus.FINISHING) {
@@ -306,7 +308,7 @@ class TrackingService : Service() {
                 }
             }
             // laps change in a blink and need an instant buzz and notification, so they don't wait behind the throttle below
-            launch { engine.state.map { it.lap.phase }.distinctUntilChanged().collect { onLapPhase(it) } }
+            launch { engine.state.map { it.lap.phase to it.lap.waitingForLift }.distinctUntilChanged().collect { (phase, _) -> onLapPhase(phase) } }
             var armedJob: Job? = null
             engine.state.collect { st ->
                 if (st.status == TrackStatus.IDLE || st.status == TrackStatus.FINISHING) return@collect

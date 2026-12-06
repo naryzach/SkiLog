@@ -68,10 +68,17 @@ object NotificationText {
     private fun lapContent(s: LiveState, u: UnitSystem, daySummary: String, sub: String): NotificationContent {
         val lap = s.lap
         return if (lap.phase == LapPhase.ARMED) {
-            NotificationContent(
-                title = "Fast lap · ready", text = "Set off when you're ready",
-                bigText = "Timing starts the moment you set off and ends when you stop.\nThe day so far: $daySummary", subText = sub, chip = "Ready",
-            )
+            if (lap.waitingForLift) {
+                NotificationContent(
+                    title = "Fast lap · on the lift", text = "Waiting until you get off the lift",
+                    bigText = "Timing will wait while you're on the lift, then start when you set off.\nThe day so far: $daySummary", subText = sub, chip = "Lift",
+                )
+            } else {
+                NotificationContent(
+                    title = "Fast lap · ready", text = "Set off when you're ready",
+                    bigText = "Timing starts the moment you set off and ends when you stop.\nThe day so far: $daySummary", subText = sub, chip = "Ready",
+                )
+            }
         } else {
             val now = "${Units.speed(lap.speedMps, u)} · top ${Units.speed(lap.topSpeedMps, u)}"
             NotificationContent(

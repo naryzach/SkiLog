@@ -95,16 +95,19 @@ fun MapScreen(
     var isCached by remember { mutableStateOf(false) }
     var caching by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
+    var userPickedMountain by remember { mutableStateOf(false) }
     var recenterTrigger by remember { mutableLongStateOf(0L) }
 
     // Resolve current GPS location
-    val currentLat = if (!live.latitude.isNaN()) live.latitude else lastKnown(context)?.first
-    val currentLon = if (!live.longitude.isNaN()) live.longitude else lastKnown(context)?.second
+    val fallbackLoc = remember { lastKnown(context) }
+    val currentLat = if (!live.latitude.isNaN()) live.latitude else fallbackLoc?.first
+    val currentLon = if (!live.longitude.isNaN()) live.longitude else fallbackLoc?.second
     val currentLoc = if (currentLat != null && currentLon != null) currentLat to currentLon else null
     val currentBearing = if (!live.bearing.isNaN()) live.bearing else null
 
-    // Mountain resolution
-    LaunchedEffect(initialMountainKey, live.mountainKey, live.latitude, live.longitude) {
+    // Mountain resolution (avoid re-running on every GPS tick or overriding a manual pick)
+    LaunchedEffect(initialMountainKey, live.mountainKey, live.latitude.isNaN(), userPickedMountain) {
+        if (userPickedMountain) return@LaunchedEffect
         val cat = c.mountains.catalog()
         val targetKey = initialMountainKey?.ifBlank { null }
             ?: live.mountainKey.ifBlank { null }
@@ -309,6 +312,7 @@ fun MapScreen(
             allowNone = false,
             onPick = { picked ->
                 if (picked != null) {
+                    userPickedMountain = true
                     mountain = picked
                     val dLat = picked.radiusM / Geo.METRES_PER_DEGREE_LAT
                     val dLon = picked.radiusM / Geo.metresPerDegreeLon(picked.lat).coerceAtLeast(1000.0)

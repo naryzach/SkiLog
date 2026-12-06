@@ -59,10 +59,17 @@ fun LapPanel(live: LiveState, settings: AppSettings, library: Library?, onOpenLa
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.Timer, null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
-                    Text("Fast lap · ready", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                    Text(
+                        if (lap.waitingForLift) "Fast lap · on the lift" else "Fast lap · ready",
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
                 }
                 Text(
-                    "Set off when you're ready. Timing starts the moment you move and ends when you stop. The GPS is now running at full speed.",
+                    if (lap.waitingForLift) {
+                        "Waiting until you get off the lift. Timing will start once you push off for your run."
+                    } else {
+                        "Set off when you're ready. Timing starts the moment you move and ends when you stop. The GPS is now running at full speed."
+                    },
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
                 RateLine(lap.fixHz, lap.satellites)

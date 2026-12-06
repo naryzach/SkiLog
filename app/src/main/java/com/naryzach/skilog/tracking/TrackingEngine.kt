@@ -65,6 +65,8 @@ data class LapLive(
     val lastLapAt: Long = 0L,
     val lapsThisDay: Int = 0,
     val message: String? = null,
+    /** True while armed on a lift, waiting until the person gets off before starting the lap. */
+    val waitingForLift: Boolean = false,
 )
 
 /** Everything the live screen and the notification show. */
@@ -80,6 +82,7 @@ data class LiveState(
     val bearing: Float = Float.NaN,
     val activity: Activity = Activity.RESTING,
     val stats: SessionStats = SessionStats(),
+    val segments: List<Segment> = emptyList(),
     val lastRun: Segment? = null,
     val speedMps: Double = 0.0,
     val altM: Double = Double.NaN,
@@ -263,12 +266,13 @@ class TrackingEngine(
         recentFixes.clear()
         val now = nowForLap()
         val fresh = LapLive(lastLapId = st.lap.lastLapId, lastLapAt = st.lap.lastLapAt, lapsThisDay = lapIndex, satellites = satellites)
+        val onLift = st.activity == Activity.LIFT
         if (settings.lapAutoStart) {
-            detector.arm(now)
-            publish(st.copy(lap = fresh.copy(phase = LapPhase.ARMED, armedAt = now)))
+            detector.arm(now, onLift = onLift)
+            publish(st.copy(lap = fresh.copy(phase = LapPhase.ARMED, armedAt = now, waitingForLift = onLift)))
         } else {
             detector.startNow(now)
-            publish(st.copy(lap = fresh.copy(phase = LapPhase.ACTIVE, startTime = now)))
+            publish(st.copy(lap = fresh.copy(phase = LapPhase.ACTIVE, startTime = now, waitingForLift = false)))
         }
     }
 
@@ -278,7 +282,7 @@ class TrackingEngine(
         if (st.lap.phase != LapPhase.ARMED) return@post
         val now = nowForLap()
         detector.startNow(now)
-        publish(st.copy(lap = st.lap.copy(phase = LapPhase.ACTIVE, startTime = now)))
+        publish(st.copy(lap = st.lap.copy(phase = LapPhase.ACTIVE, startTime = now, waitingForLift = false)))
     }
 
     /** End the lap that is being timed (or cancel one that is only armed). */
@@ -288,7 +292,7 @@ class TrackingEngine(
         val st = _state.value
         if (st.lap.phase == LapPhase.NONE) return@post
         detector.cancel()
-        publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE)))
+        publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE, waitingForLift = false)))
     }
 
     /** Ends a timed lap (saving it) or drops an armed one. Engine thread only. */
@@ -296,7 +300,7 @@ class TrackingEngine(
         val st = _state.value
         when (st.lap.phase) {
             LapPhase.ACTIVE -> detector.finishNow(nowForLap())?.let { finishLap(it.time) }
-            LapPhase.ARMED -> { detector.cancel(); publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE))) }
+            LapPhase.ARMED -> { detector.cancel(); publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE, waitingForLift = false))) }
             LapPhase.NONE -> {}
         }
     }
@@ -304,9 +308,9 @@ class TrackingEngine(
     private fun handleLapEvent(e: LapDetector.Event) {
         val st = _state.value
         when (e) {
-            is LapDetector.Event.Started -> publish(st.copy(lap = st.lap.copy(phase = LapPhase.ACTIVE, startTime = e.time, topSpeedMps = 0.0, distanceM = 0.0, maxG = Double.NaN)))
+            is LapDetector.Event.Started -> publish(st.copy(lap = st.lap.copy(phase = LapPhase.ACTIVE, startTime = e.time, topSpeedMps = 0.0, distanceM = 0.0, maxG = Double.NaN, waitingForLift = false)))
             is LapDetector.Event.Ended -> finishLap(e.time)
-            LapDetector.Event.ArmTimedOut -> publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE, message = "Fast lap cancelled: nobody set off.")))
+            LapDetector.Event.ArmTimedOut -> publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE, waitingForLift = false, message = "Fast lap cancelled: nobody set off.")))
         }
     }
 
@@ -414,13 +418,13 @@ class TrackingEngine(
         flushPending(force = false)
         trackMountain(lat, lon)
 
-        val rate = fixRate(time)
-        if (lapMode) lapTick(time, lat, lon, speed, g, rate)
         val now = clock()
         if (builder.size < 20 || now - lastAnalysisAt >= ANALYSIS_EVERY_MS) {
             lastAnalysisAt = now
             analyzeNow(time)
         }
+        val rate = fixRate(time)
+        if (lapMode) lapTick(time, lat, lon, speed, g, rate)
     }
 
     /** Feeds the lap detector and updates the live lap numbers. */
@@ -431,7 +435,7 @@ class TrackingEngine(
         // only make a stop look slower than it was). Until then a zero can mean the chip gives no speed at all.
         if (!doppler.isNaN() && doppler > 1.0) chipReportsSpeed = true
         val v = (if (!doppler.isNaN() && (doppler > 0.3 || chipReportsSpeed)) doppler else fromPositions).coerceIn(0.0, 80.0)
-        detector.onSample(t, v)?.let { handleLapEvent(it) }
+        detector.onSample(t, v, _state.value.activity)?.let { handleLapEvent(it) }
         val st = _state.value
         val lap = st.lap
         if (lap.phase == LapPhase.NONE) return
@@ -448,7 +452,7 @@ class TrackingEngine(
             }
             if (!g.isNaN()) peak = if (peak.isNaN()) g.toDouble() else max(peak, g.toDouble())
         }
-        _state.value = st.copy(lap = lap.copy(speedMps = v, topSpeedMps = top, distanceM = dist, maxG = peak, fixHz = rate, satellites = satellites))
+        _state.value = st.copy(lap = lap.copy(speedMps = v, topSpeedMps = top, distanceM = dist, maxG = peak, fixHz = rate, satellites = satellites, waitingForLift = detector.waitingForLift))
     }
 
     // ---- live analysis ------------------------------------------------------------------------------
@@ -459,7 +463,7 @@ class TrackingEngine(
         val st = _state.value
         publish(
             st.copy(
-                activity = a.activity, stats = a.stats, speedMps = a.currentSpeed,
+                activity = a.activity, stats = a.stats, segments = a.segments, speedMps = a.currentSpeed,
                 altM = if (a.hasAltitude) a.currentAlt else Double.NaN,
                 lastRun = a.segments.lastOrNull { it.type == SegmentType.RUN },
             ),
@@ -576,6 +580,7 @@ class TrackingEngine(
                 LiveState(
                     status = TrackStatus.INTERRUPTED, sessionId = s.id, sport = Sport.entries.firstOrNull { it.name == s.sport } ?: Sport.SKI,
                     startTime = s.startTime, mountainName = s.mountainName, mountainKey = s.mountainKey, activity = Activity.RESTING, stats = a.stats,
+                    segments = a.segments, lastRun = a.segments.lastOrNull { it.type == SegmentType.RUN },
                     lastFixAt = track.endTime, fixCount = track.size, message = "SkiLog was closed while recording.",
                 ),
             )

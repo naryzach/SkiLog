@@ -67,6 +67,14 @@ class NotificationTextTest {
         assertTrue(c.bigText.contains("The day so far"))
     }
 
+    @Test fun fastLapWaitingForLift() = us {
+        val c = NotificationText.compose(state(activity = Activity.LIFT).copy(lap = LapLive(phase = LapPhase.ARMED, waitingForLift = true)), UnitSystem.IMPERIAL)
+        assertEquals("Fast lap · on the lift", c.title)
+        assertEquals("Waiting until you get off the lift", c.text)
+        assertEquals("Lift", c.chip)
+        assertTrue(c.bigText.contains("The day so far"))
+    }
+
     @Test fun fastLapTimingShowsSpeedDistanceAndG() = us {
         val lap = LapLive(phase = LapPhase.ACTIVE, startTime = 5_000, speedMps = 20.0, topSpeedMps = 24.0, distanceM = 805.0, maxG = 1.84)
         val c = NotificationText.compose(state().copy(lap = lap), UnitSystem.IMPERIAL)

@@ -120,16 +120,43 @@ fun TrackMap(
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (terrainStyle != TerrainStyle.NONE) 0.20f else 0.5f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
 
+    var anchorLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    if (anchorLocation == null && currentLocation != null) anchorLocation = currentLocation
     val shownBounds = terrainBounds ?: terrainImage?.bounds
-    val geo = remember(lines, shownBounds, size, currentLocation) {
-        MapGeometry.build(lines, shownBounds, size.width.toFloat(), size.height.toFloat(), 18f, centerLocation = currentLocation)
+    val geo = remember(lines, shownBounds, size, anchorLocation) {
+        MapGeometry.build(lines, shownBounds, size.width.toFloat(), size.height.toFloat(), 18f, centerLocation = anchorLocation)
     }
     val ramp = remember(extra) { (0 until SPEED_BUCKETS).map { rampColor(extra.speedRamp, it / (SPEED_BUCKETS - 1f)) } }
-    val built = remember(geo, colorBySpeed, topSpeed) { lines.map { geo?.paths(it, colorBySpeed, topSpeed) } }
+    val built = remember(geo, lines, colorBySpeed, topSpeed) { lines.map { geo?.paths(it, colorBySpeed, topSpeed) } }
 
-    // zoom to a run when one is selected, back out when it is not
-    LaunchedEffect(selectedId, geo) {
+    var lastBounds by remember { mutableStateOf<TerrainBounds?>(null) }
+    var lastGeo by remember { mutableStateOf<MapGeometry?>(null) }
+
+    // Reset the view when switching to a different area; otherwise preserve the user's zoom & pan across live updates.
+    LaunchedEffect(geo, shownBounds) {
         val g = geo ?: return@LaunchedEffect
+        val boundsChanged = shownBounds != null && lastBounds != null && shownBounds != lastBounds
+        if (boundsChanged) {
+            zoom = 1f
+            pan = Offset.Zero
+        } else {
+            val prev = lastGeo
+            if (prev != null && prev != g && zoom > 1.001f) {
+                val (newZoom, newPan) = remapViewport(prev, g, size.width.toFloat(), size.height.toFloat(), zoom, pan)
+                zoom = newZoom
+                pan = newPan
+            }
+        }
+        if (shownBounds != null) lastBounds = shownBounds
+        lastGeo = g
+    }
+
+    // zoom to a run when one is selected, back out only when the selection is cleared
+    var lastSelectedId by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(selectedId, geo != null) {
+        val g = geo ?: return@LaunchedEffect
+        if (selectedId == lastSelectedId) return@LaunchedEffect
+        lastSelectedId = selectedId
         val sel = lines.firstOrNull { it.id == selectedId }
         if (sel == null) { zoom = 1f; pan = Offset.Zero; return@LaunchedEffect }
         val (z, p) = g.fit(sel, size.width.toFloat(), size.height.toFloat())
@@ -386,8 +413,26 @@ private fun rampColor(ramp: List<Color>, t: Float): Color {
     return lerp(ramp[i], ramp[i + 1], pos - i)
 }
 
+/** Keeps the same geographic center and ground scale when [MapGeometry] changes under a zoomed-in view. */
+internal fun remapViewport(
+    prev: MapGeometry,
+    next: MapGeometry,
+    w: Float,
+    h: Float,
+    zoom: Float,
+    pan: Offset,
+): Pair<Float, Offset> {
+    if (zoom <= 1.001f || w <= 0f || h <= 0f) return 1f to Offset.Zero
+    val (centerLat, centerLon) = prev.unproject((w / 2f - pan.x) / zoom, (h / 2f - pan.y) / zoom)
+    val oldMetresPerPx = prev.metresPerPx / zoom
+    val newZoom = (next.metresPerPx / oldMetresPerPx).toFloat().coerceIn(1f, 28f)
+    if (newZoom <= 1.001f) return 1f to Offset.Zero
+    val newCenter = next.project(centerLat, centerLon)
+    return newZoom to Offset(w / 2f - newCenter.x * newZoom, h / 2f - newCenter.y * newZoom)
+}
+
 /** Projects latitude / longitude to pixels at zoom 1, fitting every line into the box with a margin. */
-internal class MapGeometry(
+internal data class MapGeometry(
     private val lat0: Double,
     private val lon0: Double,
     private val metresPerDegLon: Double,

@@ -1,13 +1,16 @@
 package com.naryzach.skilog.tracking
 
+import com.naryzach.skilog.core.Activity
 import kotlin.math.max
 
 /**
  * Decides when a fast lap starts and ends from a stream of (time, speed) samples.
  *
  * Armed, it waits for you to move and then back-dates the start to when you actually pushed off (not when the speed finally
- * got big enough to notice). Active, it ends when you have been stopped for a few seconds, and back-dates the end to when you
- * actually stopped. Either side can instead be done by hand ([startNow], [finishNow]).
+ * got big enough to notice). If armed while on a lift (or you get on one before starting), it holds off until you get off
+ * the lift — either coming to a stop at the top or heading downhill — so the chairlift ride is never timed as a lap.
+ * Active, it ends when you have been stopped for a few seconds, and back-dates the end to when you actually stopped.
+ * Either side can instead be done by hand ([startNow], [finishNow]).
  */
 class LapDetector(private val autoStart: Boolean = true, private val autoEnd: Boolean = true) {
     enum class Phase { IDLE, ARMED, ACTIVE }
@@ -25,23 +28,35 @@ class LapDetector(private val autoStart: Boolean = true, private val autoEnd: Bo
     var startedAt: Long = 0L
         private set
 
+    /** True while armed and holding off because the person is riding a lift. */
+    var waitingForLift: Boolean = false
+        private set
+
     private var armedAt = 0L
+    private var liftWaitStartedAt = 0L
+    private var liftRestSince = 0L
     private val recent = ArrayList<Pair<Long, Double>>()
     private var lastT = 0L
     private var lastV = 0.0
     private var travelled = 0.0
     private var slowSince = 0L
 
-    /** Start waiting for movement. */
-    fun arm(now: Long) {
+    /** Start waiting for movement. If [onLift] is true, holds off until the person gets off the lift. */
+    fun arm(now: Long, onLift: Boolean = false) {
         phase = Phase.ARMED
         armedAt = now
+        waitingForLift = onLift
+        liftWaitStartedAt = if (onLift) now else 0L
+        liftRestSince = 0L
         recent.clear()
     }
 
     /** Begin timing right now. */
     fun startNow(now: Long) {
         phase = Phase.ACTIVE
+        waitingForLift = false
+        liftWaitStartedAt = 0L
+        liftRestSince = 0L
         startedAt = now
         lastT = now
         lastV = 0.0
@@ -51,6 +66,9 @@ class LapDetector(private val autoStart: Boolean = true, private val autoEnd: Bo
 
     fun cancel() {
         phase = Phase.IDLE
+        waitingForLift = false
+        liftWaitStartedAt = 0L
+        liftRestSince = 0L
         recent.clear()
     }
 
@@ -61,13 +79,58 @@ class LapDetector(private val autoStart: Boolean = true, private val autoEnd: Bo
     }
 
     /** Feed every fix; returns an event when something happens. [speed] is in metres per second. */
-    fun onSample(t: Long, speed: Double): Event? = when (phase) {
+    fun onSample(t: Long, speed: Double, activity: Activity = Activity.MOVING): Event? = when (phase) {
         Phase.IDLE -> null
-        Phase.ARMED -> armed(t, speed)
+        Phase.ARMED -> armed(t, speed, activity)
         Phase.ACTIVE -> active(t, speed)
     }
 
-    private fun armed(t: Long, v: Double): Event? {
+    private fun armed(t: Long, v: Double, activity: Activity): Event? {
+        if (activity == Activity.LIFT) {
+            if (!waitingForLift) liftWaitStartedAt = t
+            waitingForLift = true
+            liftRestSince = 0L
+            armedAt = t
+            recent.clear()
+            if (t - liftWaitStartedAt > MAX_LIFT_WAIT_MS) {
+                phase = Phase.IDLE
+                waitingForLift = false
+                return Event.ArmTimedOut
+            }
+            return null
+        }
+        if (waitingForLift) {
+            if (t - liftWaitStartedAt > MAX_LIFT_WAIT_MS) {
+                phase = Phase.IDLE
+                waitingForLift = false
+                return Event.ArmTimedOut
+            }
+            when {
+                // Unloaded and immediately started skiing downhill: ready right now.
+                activity == Activity.SKIING -> {
+                    waitingForLift = false
+                    liftRestSince = 0L
+                }
+                // Stopped at the top of the lift (e.g. to strap in or gather): once still for a couple seconds, switch to normal armed mode.
+                activity == Activity.RESTING && v < REST_SPEED -> {
+                    if (liftRestSince == 0L) liftRestSince = t
+                    armedAt = t
+                    recent.clear()
+                    if (t - liftRestSince >= LIFT_EXIT_REST_MS) {
+                        waitingForLift = false
+                        liftRestSince = 0L
+                    }
+                    return null
+                }
+                // Still gliding off the unload ramp or crossing a flat mid-lift span: keep waiting.
+                else -> {
+                    liftRestSince = 0L
+                    armedAt = t
+                    recent.clear()
+                    return null
+                }
+            }
+        }
         recent += t to v
         while (recent.size > 1 && t - recent.first().first > HISTORY_MS) recent.removeAt(0)
         if (t - armedAt > ARM_TIMEOUT_MS) { phase = Phase.IDLE; return Event.ArmTimedOut }
@@ -133,6 +196,8 @@ class LapDetector(private val autoStart: Boolean = true, private val autoEnd: Bo
         const val MIN_DISTANCE_M = 50.0
         const val MAX_LAP_MS = 20 * 60_000L
         const val ARM_TIMEOUT_MS = 10 * 60_000L
+        const val LIFT_EXIT_REST_MS = 2_000L
+        const val MAX_LIFT_WAIT_MS = 30 * 60_000L
         private const val HISTORY_MS = 12_000L
     }
 }

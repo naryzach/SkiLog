@@ -37,20 +37,22 @@ class DayViewModel(private val c: AppContainer, val id: String) : ViewModel() {
     val terrainStyle = MutableStateFlow(TerrainStyle.TRAILS)
 
     init {
-        viewModelScope.launch {
-            val t = c.sessions.loadTrack(id)
-            track.value = t
-            trackMissing.value = t == null
-            if (t != null && !t.isEmpty) {
-                var minLat = 90.0; var maxLat = -90.0; var minLon = 180.0; var maxLon = -180.0
-                for (i in 0 until t.size) {
-                    minLat = minOf(minLat, t.lat[i])
-                    maxLat = maxOf(maxLat, t.lat[i])
-                    minLon = minOf(minLon, t.lon[i])
-                    maxLon = maxOf(maxLon, t.lon[i])
-                }
-                terrainBounds.value = c.terrain.overviewBounds(minLat, maxLat, minLon, maxLon)
+        viewModelScope.launch { reloadTrack() }
+    }
+
+    private suspend fun reloadTrack() {
+        val t = c.sessions.loadTrack(id)
+        track.value = t
+        trackMissing.value = t == null
+        if (t != null && !t.isEmpty) {
+            var minLat = 90.0; var maxLat = -90.0; var minLon = 180.0; var maxLon = -180.0
+            for (i in 0 until t.size) {
+                minLat = minOf(minLat, t.lat[i])
+                maxLat = maxOf(maxLat, t.lat[i])
+                minLon = minOf(minLon, t.lon[i])
+                maxLon = maxOf(maxLon, t.lon[i])
             }
+            terrainBounds.value = c.terrain.overviewBounds(minLat, maxLat, minLon, maxLon)
         }
     }
 
@@ -71,6 +73,14 @@ class DayViewModel(private val c: AppContainer, val id: String) : ViewModel() {
         val a = c.sessions.reanalyze(id, config())
         busy.value = false
         message.value = if (a == null) "Couldn't re-analyse this day." else "Found ${a.stats.runCount} runs and ${a.stats.liftCount} lifts."
+    }
+
+    fun mergeWith(otherIds: List<String>) = viewModelScope.launch {
+        busy.value = true
+        val merged = c.sessions.merge(id, otherIds, config())
+        if (merged != null) reloadTrack()
+        busy.value = false
+        message.value = if (merged == null) "Couldn't merge those recordings." else "Merged into one day (${merged.runCount} runs, ${merged.liftCount} lifts)."
     }
 
     fun changeType(segmentId: Long, type: SegmentType) = viewModelScope.launch {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -247,8 +249,11 @@ fun LapDetailScreen(lapId: Long, onBack: () -> Unit, onOpenLap: (Long) -> Unit, 
             }
             item {
                 val modes = Compare.entries.filter { m -> (m != Compare.GAP || d?.refProfile != null) && (m != Compare.G || d?.profile?.g?.any { !it.isNaN() } == true || d?.refProfile?.g?.any { !it.isNaN() } == true) }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    modes.forEach { m -> FilterChip(compare == m, { compare = m }, { Text(m.label) }) }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    modes.forEach { m -> FilterChip(compare == m, { compare = m }, { Text(m.label, maxLines = 1, softWrap = false) }) }
                 }
             }
             item {

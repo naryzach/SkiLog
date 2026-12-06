@@ -139,6 +139,9 @@ interface LapDao {
     @Query("UPDATE laps SET name = :name WHERE id = :id")
     suspend fun rename(id: Long, name: String)
 
+    @Query("UPDATE laps SET sessionId = :sessionId, idx = :idx WHERE id = :id")
+    suspend fun moveToSession(id: Long, sessionId: String, idx: Int)
+
     @Query("DELETE FROM laps WHERE id = :id")
     suspend fun delete(id: Long)
 }

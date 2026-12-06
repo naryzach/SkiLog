@@ -63,6 +63,52 @@ class Track(
 
     companion object {
         val EMPTY = Track(LongArray(0), DoubleArray(0), DoubleArray(0), DoubleArray(0), DoubleArray(0), FloatArray(0))
+
+        /**
+         * Combines multiple tracks chronologically into one strictly increasing track, preserving any fast-lap
+         * extras (bearing, G-force, satellites). When two tracks share an exact timestamp, the more accurate fix wins.
+         */
+        fun merge(tracks: List<Track>): Track {
+            val nonEmpty = tracks.filter { !it.isEmpty }
+            if (nonEmpty.isEmpty()) return EMPTY
+            if (nonEmpty.size == 1) return nonEmpty.first()
+            return nonEmpty.sortedBy { it.startTime }.reduce(::mergeTwo)
+        }
+
+        private fun mergeTwo(a: Track, b: Track): Track {
+            val out = TrackBuilder(a.size + b.size)
+            var i = 0
+            var j = 0
+            fun addFrom(tr: Track, idx: Int) {
+                out.add(
+                    tr.t[idx], tr.lat[idx], tr.lon[idx], tr.alt[idx], tr.speed[idx], tr.acc[idx],
+                    tr.bearing?.get(idx) ?: Float.NaN, tr.gForce?.get(idx) ?: Float.NaN, tr.sats?.get(idx)?.toInt() ?: -1,
+                )
+            }
+            while (i < a.size && j < b.size) {
+                when {
+                    a.t[i] < b.t[j] -> { addFrom(a, i); i++ }
+                    b.t[j] < a.t[i] -> { addFrom(b, j); j++ }
+                    else -> {
+                        val aAcc = a.acc[i]
+                        val bAcc = b.acc[j]
+                        val useB = !bAcc.isNaN() && (aAcc.isNaN() || bAcc < aAcc)
+                        val primary = if (useB) b else a
+                        val secondary = if (useB) a else b
+                        val pi = if (useB) j else i
+                        val si = if (useB) i else j
+                        val brg = (primary.bearing?.get(pi) ?: Float.NaN).let { if (!it.isNaN()) it else secondary.bearing?.get(si) ?: Float.NaN }
+                        val g = (primary.gForce?.get(pi) ?: Float.NaN).let { if (!it.isNaN()) it else secondary.gForce?.get(si) ?: Float.NaN }
+                        val sats = (primary.sats?.get(pi)?.toInt() ?: -1).let { if (it >= 0) it else secondary.sats?.get(si)?.toInt() ?: -1 }
+                        out.add(primary.t[pi], primary.lat[pi], primary.lon[pi], primary.alt[pi], primary.speed[pi], primary.acc[pi], brg, g, sats)
+                        i++; j++
+                    }
+                }
+            }
+            while (i < a.size) { addFrom(a, i); i++ }
+            while (j < b.size) { addFrom(b, j); j++ }
+            return out.build()
+        }
     }
 }
 

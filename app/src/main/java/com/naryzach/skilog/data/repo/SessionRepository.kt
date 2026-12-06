@@ -138,6 +138,90 @@ class SessionRepository(private val db: AppDatabase) {
         return true
     }
 
+    /**
+     * Merges [otherIds] into [keepId]: combines their GPS tracks chronologically, re-runs run/lift detection,
+     * preserves notes/conditions/mountain/fast laps from every recording, and removes the absorbed sessions.
+     */
+    suspend fun merge(keepId: String, otherIds: List<String>, cfg: SegmenterConfig): SessionEntity? {
+        val toAbsorb = otherIds.filter { it != keepId }.distinct()
+        if (toAbsorb.isEmpty()) return null
+        val keep = sessions.get(keepId)?.takeIf { it.isFinished } ?: return null
+        val others = toAbsorb.mapNotNull { sessions.get(it)?.takeIf { s -> s.isFinished } }
+        if (others.isEmpty()) return null
+
+        val allSessions = (listOf(keep) + others).sortedBy { it.startTime }
+        val loadedTracks = allSessions.mapNotNull { loadTrack(it.id)?.takeIf { t -> !t.isEmpty } }
+        if (loadedTracks.isEmpty()) return null
+
+        val (mergedTrack, analysis, blob) = withContext(Dispatchers.Default) {
+            val merged = Track.merge(loadedTracks)
+            val analyzed = Segmenter.analyze(merged, cfg)
+            val encoded = TrackCodec.encode(merged)
+            Triple(merged, analyzed, encoded)
+        }
+        val mergedSession = mergeSessionMetadata(keep, allSessions, mergedTrack, analysis)
+        db.withTransaction {
+            val allLaps = allSessions.flatMap { db.lapDao().listFor(it.id) }.sortedBy { it.startTime }
+            allLaps.forEachIndexed { idx, lap -> db.lapDao().moveToSession(lap.id, keepId, idx) }
+            sessions.update(mergedSession)
+            tracks.putBlob(TrackBlobEntity(keepId, blob))
+            segments.deleteFor(keepId)
+            segments.insertAll(analysis.segments.mapIndexed { i, seg -> SegmentEntity.from(keepId, i, seg) })
+            for (other in others) sessions.delete(other.id)
+        }
+        return mergedSession
+    }
+
+    companion object {
+        internal fun mergeSessionMetadata(
+            keep: SessionEntity,
+            orderedSessions: List<SessionEntity>,
+            mergedTrack: Track,
+            analysis: Analysis,
+        ): SessionEntity {
+            val earliest = orderedSessions.first()
+            val latest = orderedSessions.last()
+            val mountainSource = when {
+                keep.mountainManual -> keep
+                orderedSessions.any { it.mountainManual } -> orderedSessions.first { it.mountainManual }
+                keep.mountainKey.isNotBlank() -> keep
+                orderedSessions.any { it.mountainKey.isNotBlank() } -> orderedSessions.first { it.mountainKey.isNotBlank() }
+                keep.mountainName.isNotBlank() -> keep
+                else -> orderedSessions.firstOrNull { it.mountainName.isNotBlank() } ?: keep
+            }
+            val title = keep.title.ifBlank { orderedSessions.firstOrNull { it.title.isNotBlank() }?.title.orEmpty() }
+            val notes = orderedSessions.map { it.notes.trim() }.filter { it.isNotBlank() }.distinct().joinToString("\n\n")
+            val rating = if (keep.rating > 0) keep.rating else orderedSessions.maxOf { it.rating }
+            val conditions = orderedSessions
+                .flatMap { it.conditions.split(',') }
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString(",")
+            val start = minOf(mergedTrack.startTime, earliest.startTime)
+            val end = maxOf(mergedTrack.endTime, orderedSessions.mapNotNull { it.endTime }.maxOrNull() ?: mergedTrack.endTime)
+            return keep.withStats(analysis.stats).copy(
+                startTime = start,
+                endTime = end,
+                zoneId = earliest.zoneId,
+                title = title,
+                mountainKey = mountainSource.mountainKey,
+                mountainName = mountainSource.mountainName,
+                mountainRegion = mountainSource.mountainRegion,
+                mountainLat = mountainSource.mountainLat,
+                mountainLon = mountainSource.mountainLon,
+                mountainManual = mountainSource.mountainManual,
+                notes = notes,
+                rating = rating,
+                conditions = conditions,
+                batteryStart = earliest.batteryStart,
+                batteryEnd = latest.batteryEnd,
+                source = if (orderedSessions.any { it.source == "RECORDED" }) "RECORDED" else keep.source,
+                pointCount = mergedTrack.size,
+            )
+        }
+    }
+
     // ---- importing ---------------------------------------------------------------------------------
 
     sealed interface ImportResult {

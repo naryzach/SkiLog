@@ -1,7 +1,9 @@
 package com.naryzach.skilog.tracking
 
+import com.naryzach.skilog.core.Activity
 import com.naryzach.skilog.tracking.LapDetector.Event
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -117,5 +119,94 @@ class LapDetectorTest {
         d.cancel()
         assertEquals(LapDetector.Phase.IDLE, d.phase)
         assertTrue(feed(d, List(10) { 9.0 }).isEmpty())
+    }
+
+    @Test fun armedOnLiftWaitsUntilYouStopAndPushOff() {
+        val d = LapDetector()
+        d.arm(t0, onLift = true)
+        assertTrue(d.waitingForLift)
+
+        // 12-minute chairlift ride at 5 m/s (longer than normal ARM_TIMEOUT_MS): must neither start nor time out
+        var t = t0
+        for (sec in 1..720) {
+            t = t0 + sec * 1000L
+            assertNull("triggered at ${sec}s on lift", d.onSample(t, 5.0, Activity.LIFT))
+        }
+        assertEquals(LapDetector.Phase.ARMED, d.phase)
+        assertTrue(d.waitingForLift)
+
+        // Glide off the unload ramp (moving, not yet stopped or skiing downhill): still waiting
+        for (sec in 1..4) {
+            t += 1000L
+            assertNull(d.onSample(t, 3.0, Activity.MOVING))
+        }
+        assertTrue(d.waitingForLift)
+
+        // Stop at the top to strap in: after LIFT_EXIT_REST_MS waitingForLift clears
+        for (sec in 1..5) {
+            t += 1000L
+            assertNull(d.onSample(t, 0.1, Activity.RESTING))
+        }
+        assertFalse(d.waitingForLift)
+        assertEquals(LapDetector.Phase.ARMED, d.phase)
+
+        // Push off for the run: starts and back-dates to the push-off, not the lift ride
+        val pushOffStart = t
+        val events = ArrayList<Event>()
+        for (v in listOf(0.2, 1.6, 4.0, 7.0)) {
+            t += 1000L
+            d.onSample(t, v, Activity.SKIING)?.let { events += it }
+        }
+        val started = events.filterIsInstance<Event.Started>().single()
+        assertTrue("start ${started.time - pushOffStart}", started.time in (pushOffStart + 1_000)..(pushOffStart + 2_000))
+        assertEquals(LapDetector.Phase.ACTIVE, d.phase)
+    }
+
+    @Test fun armedOnLiftStartsImmediatelyWhenSkiingDownhill() {
+        val d = LapDetector()
+        d.arm(t0, onLift = true)
+        var t = t0
+        for (sec in 1..60) {
+            t = t0 + sec * 1000L
+            assertNull(d.onSample(t, 4.5, Activity.LIFT))
+        }
+        // Unload and immediately ski downhill without stopping
+        t += 1000L
+        val e = d.onSample(t, 6.0, Activity.SKIING)
+        assertTrue(e is Event.Started)
+        assertFalse(d.waitingForLift)
+        assertEquals(LapDetector.Phase.ACTIVE, d.phase)
+    }
+
+    @Test fun briefFlatSpotMidLiftDoesNotTriggerStart() {
+        val d = LapDetector()
+        d.arm(t0, onLift = true)
+        var t = t0
+        for (sec in 1..30) { t += 1000L; assertNull(d.onSample(t, 5.0, Activity.LIFT)) }
+        // Flat crest mid-lift where activity briefly reads MOVING at 5 m/s
+        for (sec in 1..10) { t += 1000L; assertNull(d.onSample(t, 5.0, Activity.MOVING)) }
+        for (sec in 1..30) { t += 1000L; assertNull(d.onSample(t, 5.0, Activity.LIFT)) }
+        assertEquals(LapDetector.Phase.ARMED, d.phase)
+        assertTrue(d.waitingForLift)
+    }
+
+    @Test fun boardingLiftAfterArmingHoldsUntilOffLift() {
+        val d = LapDetector()
+        d.arm(t0, onLift = false)
+        assertFalse(d.waitingForLift)
+        assertNull(d.onSample(t0 + 1_000L, 0.2, Activity.RESTING))
+        assertNull(d.onSample(t0 + 2_000L, 4.5, Activity.LIFT))
+        assertTrue(d.waitingForLift)
+        assertNull(d.onSample(t0 + 3_000L, 5.0, Activity.LIFT))
+        assertEquals(LapDetector.Phase.ARMED, d.phase)
+    }
+
+    @Test fun waitingOnLiftEventuallyTimesOut() {
+        val d = LapDetector()
+        d.arm(t0, onLift = true)
+        val e = d.onSample(t0 + LapDetector.MAX_LIFT_WAIT_MS + 1_000L, 4.5, Activity.LIFT)
+        assertTrue(e is Event.ArmTimedOut)
+        assertEquals(LapDetector.Phase.IDLE, d.phase)
+        assertFalse(d.waitingForLift)
     }
 }

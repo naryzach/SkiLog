@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -116,6 +119,7 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
     var menu by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var pickingMountain by remember { mutableStateOf(false) }
+    var merging by remember { mutableStateOf(false) }
     var confirmReanalyze by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Int?>(null) }
@@ -153,6 +157,9 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
                                 scope.launch { shareGpx(context, c, id, s?.let { "${it.displayTitle} ${it.date}" } ?: "ski-day") }
                             })
                             DropdownMenuItem({ Text("Save GPX file…") }, { menu = false; exportGpx.launch("${s?.date ?: "ski-day"}-${(s?.mountainName?.ifBlank { null } ?: "ski-day").replace(' ', '-')}.gpx") })
+                            if ((library?.sessions?.size ?: 0) > 1) {
+                                DropdownMenuItem({ Text("Merge with another day…") }, { menu = false; merging = true })
+                            }
                             DropdownMenuItem({ Text("Re-analyse runs & lifts") }, { menu = false; confirmReanalyze = true })
                             DropdownMenuItem({ Text("Delete this day") }, { menu = false; confirmDelete = true })
                         }
@@ -304,6 +311,16 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
             onPick = { vm.setMountain(it); pickingMountain = false }, onDismiss = { pickingMountain = false },
         )
     }
+    if (merging && s != null) {
+        val candidates = remember(library, s.id) { library?.sessions?.filter { it.id != s.id }.orEmpty() }
+        MergeDaysDialog(
+            current = s,
+            candidates = candidates,
+            u = u,
+            onMerge = { ids -> merging = false; selected = null; vm.mergeWith(ids) },
+            onDismiss = { merging = false },
+        )
+    }
     if (confirmReanalyze) ConfirmDialog(
         "Re-analyse this day?", "SkiLog will work out the runs and lifts again from the GPS points, using your current detection setting. Runs or lifts you changed by hand are reset.",
         "Re-analyse", { vm.reanalyze() }, { confirmReanalyze = false },
@@ -427,6 +444,98 @@ private fun EditDetailsDialog(s: SessionEntity, onSave: (String, String, Int, St
         confirmButton = { TextButton({ onSave(title, notes, rating, CONDITIONS.filter { it in conditions }.joinToString(",")); onDismiss() }) { Text("Save") } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
+}
+
+@Composable
+private fun MergeDaysDialog(
+    current: SessionEntity,
+    candidates: List<SessionEntity>,
+    u: UnitSystem,
+    onMerge: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var picked by remember { mutableStateOf(emptySet<String>()) }
+    val sameDay = remember(candidates, current.date) { candidates.filter { it.date == current.date } }
+    val otherDays = remember(candidates, current.date) { candidates.filter { it.date != current.date } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Merge with another day") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Combines the GPS tracks, runs, lifts and fast laps into one day. The other recording will be removed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (candidates.isEmpty()) {
+                    Text("There are no other saved days to merge.", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (sameDay.isNotEmpty()) {
+                            item(key = "hdr-same") {
+                                Text("Same day", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                            }
+                            items(sameDay, key = { it.id }) { other ->
+                                MergeCandidateRow(other, u, checked = other.id in picked) {
+                                    picked = if (other.id in picked) picked - other.id else picked + other.id
+                                }
+                            }
+                        }
+                        if (otherDays.isNotEmpty()) {
+                            item(key = "hdr-other") {
+                                Text(
+                                    if (sameDay.isNotEmpty()) "Other days" else "Saved days",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(top = if (sameDay.isNotEmpty()) 4.dp else 0.dp),
+                                )
+                            }
+                            items(otherDays, key = { it.id }) { other ->
+                                MergeCandidateRow(other, u, checked = other.id in picked) {
+                                    picked = if (other.id in picked) picked - other.id else picked + other.id
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onMerge(picked.toList()) }, enabled = picked.isNotEmpty()) {
+                Text(if (picked.size > 1) "Merge (${picked.size + 1})" else "Merge")
+            }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun MergeCandidateRow(s: SessionEntity, u: UnitSystem, checked: Boolean, onToggle: () -> Unit) {
+    val zone = s.zone
+    val range = "${Fmt.time(s.startTime, zone)} – ${s.endTime?.let { Fmt.time(it, zone) } ?: "…"}"
+    AppCard(
+        onClick = onToggle,
+        shape = RoundedCornerShape(12.dp),
+        color = if (checked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Checkbox(checked = checked, onCheckedChange = { onToggle() })
+            Column(Modifier.weight(1f)) {
+                Text(s.displayTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${Fmt.shortDay(s.date)} · $range", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${Fmt.count(s.runCount, "run")} · ${Units.height(s.verticalM, u)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
 }
 
 /** Runs, lifts and rests as lines for the map (each thinned to at most ~300 points). */
