@@ -16,10 +16,12 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +40,8 @@ import androidx.compose.ui.unit.sp
 import com.naryzach.skilog.core.Units
 import com.naryzach.skilog.data.Library
 import com.naryzach.skilog.data.settings.AppSettings
+import com.naryzach.skilog.tracking.LapDetector
+import com.naryzach.skilog.tracking.NotificationText
 import com.naryzach.skilog.tracking.LapPhase
 import com.naryzach.skilog.tracking.LiveState
 import com.naryzach.skilog.tracking.TrackStatus
@@ -44,8 +49,10 @@ import com.naryzach.skilog.tracking.TrackingController
 import com.naryzach.skilog.ui.components.AppCard
 import com.naryzach.skilog.ui.components.StatGrid
 import com.naryzach.skilog.ui.components.StatTile
+import com.naryzach.skilog.ui.components.container
 import com.naryzach.skilog.ui.theme.extra
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** The fast-lap part of the live screen: the button, the ready and timing states, and how the last lap went. */
 @Composable
@@ -53,6 +60,9 @@ fun LapPanel(live: LiveState, settings: AppSettings, library: Library?, onOpenLa
     val context = LocalContext.current
     val lap = live.lap
     var dismissed by remember { mutableLongStateOf(0L) }
+    val c = container()
+    val scope = rememberCoroutineScope()
+    fun setAutoStart(on: Boolean) { scope.launch { c.settings.setLapAutoStart(on) } }
 
     when (lap.phase) {
         LapPhase.ARMED -> AppCard(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(22.dp)) {
@@ -60,18 +70,28 @@ fun LapPanel(live: LiveState, settings: AppSettings, library: Library?, onOpenLa
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.Timer, null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
                     Text(
-                        if (lap.waitingForLift) "Fast lap · on the lift" else "Fast lap · ready",
+                        when {
+                            lap.waitingForLift -> "Fast lap · on the lift"
+                            lap.trigger == LapDetector.Trigger.CONFIRMING -> "Fast lap · starting"
+                            lap.trigger == LapDetector.Trigger.MANUAL -> "Fast lap · manual start"
+                            else -> "Fast lap · ready"
+                        },
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
                 }
+                lap.message?.let { Text(it, color = MaterialTheme.colorScheme.onTertiaryContainer, fontWeight = FontWeight.SemiBold) }
+                // when it is going to fire
                 Text(
-                    if (lap.waitingForLift) {
-                        "Waiting until you get off the lift. Timing will start once you push off for your run."
-                    } else {
-                        "Set off when you're ready. Timing starts the moment you move and ends when you stop. The GPS is now running at full speed."
-                    },
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    NotificationText.lapTrigger(lap, settings.units),
+                    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
+                if (!lap.waitingForLift && lap.trigger == LapDetector.Trigger.SPEED) {
+                    Text("Now ${Units.speed(lap.speedMps, settings.units)}", color = MaterialTheme.colorScheme.onTertiaryContainer)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("Start automatically", Modifier.weight(1f), color = MaterialTheme.colorScheme.onTertiaryContainer)
+                    Switch(settings.lapAutoStart, ::setAutoStart)
+                }
                 RateLine(lap.fixHz, lap.satellites)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Button({ TrackingController.startLapNow(context) }, Modifier.weight(1f)) { Icon(Icons.Filled.PlayArrow, null); Text("Start now", Modifier.padding(start = 6.dp)) }
@@ -110,18 +130,21 @@ fun LapPanel(live: LiveState, settings: AppSettings, library: Library?, onOpenLa
             if (showResult) LapResultCard(lap.lastLapId, settings, library, onOpen = { onOpenLap(lap.lastLapId) }, onDismiss = { dismissed = lap.lastLapId })
             lap.message?.let { AppCard(color = MaterialTheme.colorScheme.errorContainer) { Text(it, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer) } }
             if (live.status == TrackStatus.RECORDING) {
-                FilledTonalButton(
-                    onClick = { TrackingController.armLap(context) },
-                    modifier = Modifier.fillMaxWidth().height(42.dp),
-                    shape = RoundedCornerShape(14.dp),
-                ) {
-                    Icon(Icons.Filled.Timer, null, Modifier.size(18.dp))
-                    Text("Fast lap", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
-                    Text(
-                        if (settings.lapAutoStart) " · times next run" else " · start timing",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(
+                        onClick = { TrackingController.armLap(context) },
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(Icons.Filled.Timer, null, Modifier.size(18.dp))
+                        Text("Fast lap", fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                        Text(
+                            if (settings.lapAutoStart) " · next run" else " · start now",
+                            style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                        )
+                    }
+                    FilterChip(settings.lapAutoStart, { setAutoStart(!settings.lapAutoStart) }, { Text("Auto", maxLines = 1) })
                 }
             }
         }

@@ -262,6 +262,8 @@ class TrackingService : Service() {
         setHighRate(phase != LapPhase.NONE)
         if (phase != before) {
             when {
+                // a start taken back: three short taps, unlike anything else
+                before == LapPhase.ACTIVE && phase == LapPhase.ARMED -> buzz(60, 60, 60, 60, 60)
                 phase == LapPhase.ARMED -> buzz(80)
                 phase == LapPhase.ACTIVE && before != LapPhase.ACTIVE -> buzz(350)
                 before == LapPhase.ACTIVE && phase == LapPhase.NONE -> buzz(120, 100, 120)
@@ -305,6 +307,14 @@ class TrackingService : Service() {
                         stopListening()
                         engine.finish(trimAfter = e.trimAfter, batteryPercent = batteryPercent()) { r -> scope?.launch { onFinished(r, e.reason) } }
                     }
+                }
+            }
+            // fast-lap switches flipped in the middle of a day take effect at once
+            launch {
+                container.settings.settings.collect { s ->
+                    appSettings = s
+                    units = s.units
+                    engine.setLapOptions(s)
                 }
             }
             // laps change in a blink and need an instant buzz and notification, so they don't wait behind the throttle below

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,8 +33,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -59,6 +62,8 @@ import com.naryzach.skilog.data.io.ImportException
 import com.naryzach.skilog.data.io.ImportMode
 import com.naryzach.skilog.data.settings.AppSettings
 import com.naryzach.skilog.data.db.SessionEntity
+import com.naryzach.skilog.data.repo.MergeRules
+import com.naryzach.skilog.data.repo.SessionRepository.MergeResult
 import com.naryzach.skilog.ui.components.AppCard
 import com.naryzach.skilog.ui.components.ConfirmDialog
 import com.naryzach.skilog.ui.components.EmptyState
@@ -182,29 +187,43 @@ fun DaysScreen(onOpenDay: (String) -> Unit) {
 
     if (confirmMerge) {
         val picked = library?.sessions?.filter { it.id in selectedForMerge }?.sortedBy { it.startTime }.orEmpty()
-        ConfirmDialog(
-            title = "Merge ${picked.size} recordings?",
-            message = "SkiLog will combine their GPS tracks, runs, lifts and fast laps into a single day and remove the extra entries.",
-            confirmLabel = "Merge",
-            onConfirm = {
-                confirmMerge = false
-                if (picked.size >= 2) {
-                    scope.launch {
-                        merging = true
-                        val cfg = SegmenterConfig.forSensitivity(c.settings.current().sensitivity)
-                        val merged = c.sessions.merge(picked.first().id, picked.drop(1).map { it.id }, cfg)
-                        merging = false
-                        mergeMode = false
-                        selectedForMerge = emptySet()
-                        snackbar.showSnackbar(
-                            if (merged != null) "Merged into one day (${merged.runCount} runs, ${merged.liftCount} lifts)"
-                            else "Couldn't merge those recordings.",
-                        )
+        val refusal = MergeRules.refusal(picked)
+        if (refusal != null) {
+            AlertDialog(
+                onDismissRequest = { confirmMerge = false },
+                title = { Text("Can't merge these") },
+                text = { Text(refusal) },
+                confirmButton = { TextButton({ confirmMerge = false }) { Text("OK") } },
+            )
+        } else {
+            ConfirmDialog(
+                title = "Merge ${picked.size} recordings?",
+                message = mergeConfirmation(picked),
+                confirmLabel = "Merge",
+                onConfirm = {
+                    confirmMerge = false
+                    if (picked.size >= 2) {
+                        scope.launch {
+                            snackbar.currentSnackbarData?.dismiss()
+                            merging = true
+                            val cfg = SegmenterConfig.forSensitivity(c.settings.current().sensitivity)
+                            val result = c.sessions.merge(picked.first().id, picked.drop(1).map { it.id }, cfg)
+                            merging = false
+                            mergeMode = false
+                            selectedForMerge = emptySet()
+                            when (result) {
+                                is MergeResult.Refused -> snackbar.showSnackbar(result.reason)
+                                is MergeResult.Merged -> {
+                                    val choice = snackbar.showSnackbar(mergedMessage(result), "Undo", withDismissAction = true, duration = SnackbarDuration.Indefinite)
+                                    if (choice == SnackbarResult.ActionPerformed) c.sessions.undoMerge(result.undo)
+                                }
+                            }
+                        }
                     }
-                }
-            },
-            onDismiss = { confirmMerge = false },
-        )
+                },
+                onDismiss = { confirmMerge = false },
+            )
+        }
     }
 }
 

@@ -75,6 +75,17 @@ class NotificationTextTest {
         assertTrue(c.bigText.contains("The day so far"))
     }
 
+    @Test fun fastLapSaysWhenItWillFire() = us {
+        fun text(trigger: LapDetector.Trigger, dropLeft: Double = 5.0, u: UnitSystem = UnitSystem.IMPERIAL) =
+            NotificationText.compose(state().copy(lap = LapLive(phase = LapPhase.ARMED, trigger = trigger, dropLeftM = dropLeft)), u).text
+        assertEquals("Starts when you pass 6 mph", text(LapDetector.Trigger.SPEED))
+        assertEquals("Starts when you pass 9 km/h", text(LapDetector.Trigger.SPEED, u = UnitSystem.METRIC))
+        assertEquals("Starts once you head downhill", text(LapDetector.Trigger.DOWNHILL))
+        assertEquals("7 ft more downhill", text(LapDetector.Trigger.CONFIRMING, dropLeft = 2.0))
+        assertEquals("Tap Start now when you're ready", text(LapDetector.Trigger.MANUAL))
+        assertTrue(NotificationText.lapTrigger(LapLive(phase = LapPhase.ARMED, trigger = LapDetector.Trigger.DOWNHILL), UnitSystem.IMPERIAL).contains("16 ft"))
+    }
+
     @Test fun fastLapTimingShowsSpeedDistanceAndG() = us {
         val lap = LapLive(phase = LapPhase.ACTIVE, startTime = 5_000, speedMps = 20.0, topSpeedMps = 24.0, distanceM = 805.0, maxG = 1.84)
         val c = NotificationText.compose(state().copy(lap = lap), UnitSystem.IMPERIAL)

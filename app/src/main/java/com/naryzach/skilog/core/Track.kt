@@ -64,9 +64,14 @@ class Track(
     companion object {
         val EMPTY = Track(LongArray(0), DoubleArray(0), DoubleArray(0), DoubleArray(0), DoubleArray(0), FloatArray(0))
 
+        /** Fixes no further apart than this count as the recording running without a break. */
+        private const val COVER_GAP_MS = 10_000L
+
         /**
-         * Combines multiple tracks chronologically into one strictly increasing track, preserving any fast-lap
-         * extras (bearing, G-force, satellites). When two tracks share an exact timestamp, the more accurate fix wins.
+         * Combines recordings into one strictly increasing track, preserving any fast-lap extras (bearing, G-force,
+         * satellites). Where two were recording at the same time, one of them (the one with more speed readings, then more
+         * points) supplies the positions and the other only fills its breaks: two receivers a few metres apart, taken turn
+         * about, would draw a zigzag and add distance that was never skied.
          */
         fun merge(tracks: List<Track>): Track {
             val nonEmpty = tracks.filter { !it.isEmpty }
@@ -76,37 +81,51 @@ class Track(
         }
 
         private fun mergeTwo(a: Track, b: Track): Track {
+            val aSpeeds = a.speed.count { !it.isNaN() }
+            val bSpeeds = b.speed.count { !it.isNaN() }
+            val aIsMain = aSpeeds > bSpeeds || (aSpeeds == bSpeeds && a.size >= b.size)
+            val main = if (aIsMain) a else b
+            val other = if (aIsMain) b else a
             val out = TrackBuilder(a.size + b.size)
             var i = 0
             var j = 0
-            fun addFrom(tr: Track, idx: Int) {
-                out.add(
-                    tr.t[idx], tr.lat[idx], tr.lon[idx], tr.alt[idx], tr.speed[idx], tr.acc[idx],
-                    tr.bearing?.get(idx) ?: Float.NaN, tr.gForce?.get(idx) ?: Float.NaN, tr.sats?.get(idx)?.toInt() ?: -1,
-                )
+            fun brg(tr: Track, k: Int) = tr.bearing?.get(k) ?: Float.NaN
+            fun g(tr: Track, k: Int) = tr.gForce?.get(k) ?: Float.NaN
+            fun sats(tr: Track, k: Int) = tr.sats?.get(k)?.toInt() ?: -1
+            fun addFrom(tr: Track, k: Int) {
+                out.add(tr.t[k], tr.lat[k], tr.lon[k], tr.alt[k], tr.speed[k], tr.acc[k], brg(tr, k), g(tr, k), sats(tr, k))
             }
-            while (i < a.size && j < b.size) {
+            while (i < main.size && j < other.size) {
                 when {
-                    a.t[i] < b.t[j] -> { addFrom(a, i); i++ }
-                    b.t[j] < a.t[i] -> { addFrom(b, j); j++ }
+                    main.t[i] < other.t[j] -> { addFrom(main, i); i++ }
+                    other.t[j] < main.t[i] -> {
+                        // only where the main recording has a break (or has not begun) does the other one count
+                        if (i == 0 || main.t[i] - main.t[i - 1] > COVER_GAP_MS) addFrom(other, j)
+                        j++
+                    }
                     else -> {
-                        val aAcc = a.acc[i]
-                        val bAcc = b.acc[j]
-                        val useB = !bAcc.isNaN() && (aAcc.isNaN() || bAcc < aAcc)
-                        val primary = if (useB) b else a
-                        val secondary = if (useB) a else b
-                        val pi = if (useB) j else i
-                        val si = if (useB) i else j
-                        val brg = (primary.bearing?.get(pi) ?: Float.NaN).let { if (!it.isNaN()) it else secondary.bearing?.get(si) ?: Float.NaN }
-                        val g = (primary.gForce?.get(pi) ?: Float.NaN).let { if (!it.isNaN()) it else secondary.gForce?.get(si) ?: Float.NaN }
-                        val sats = (primary.sats?.get(pi)?.toInt() ?: -1).let { if (it >= 0) it else secondary.sats?.get(si)?.toInt() ?: -1 }
-                        out.add(primary.t[pi], primary.lat[pi], primary.lon[pi], primary.alt[pi], primary.speed[pi], primary.acc[pi], brg, g, sats)
+                        // the same instant in both: in the middle of the main recording it stays on its own positions,
+                        // where one recording hands over to the other the more accurate fix wins
+                        val inside = i > 0 && i < main.size - 1 &&
+                            main.t[i] - main.t[i - 1] <= COVER_GAP_MS && main.t[i + 1] - main.t[i] <= COVER_GAP_MS
+                        val otherBetter = !other.acc[j].isNaN() && (main.acc[i].isNaN() || other.acc[j] < main.acc[i])
+                        val useOther = !inside && otherBetter
+                        val p = if (useOther) other else main
+                        val s = if (useOther) main else other
+                        val pi = if (useOther) j else i
+                        val si = if (useOther) i else j
+                        out.add(
+                            p.t[pi], p.lat[pi], p.lon[pi], p.alt[pi], p.speed[pi], p.acc[pi],
+                            brg(p, pi).takeUnless { it.isNaN() } ?: brg(s, si),
+                            g(p, pi).takeUnless { it.isNaN() } ?: g(s, si),
+                            sats(p, pi).takeIf { it >= 0 } ?: sats(s, si),
+                        )
                         i++; j++
                     }
                 }
             }
-            while (i < a.size) { addFrom(a, i); i++ }
-            while (j < b.size) { addFrom(b, j); j++ }
+            while (i < main.size) { addFrom(main, i); i++ }
+            while (j < other.size) { addFrom(other, j); j++ }
             return out.build()
         }
     }

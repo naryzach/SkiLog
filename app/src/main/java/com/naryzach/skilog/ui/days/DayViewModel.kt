@@ -12,6 +12,7 @@ import com.naryzach.skilog.core.Track
 import com.naryzach.skilog.data.db.LapEntity
 import com.naryzach.skilog.data.db.SegmentEntity
 import com.naryzach.skilog.data.db.SessionEntity
+import com.naryzach.skilog.data.repo.SessionRepository.MergeResult
 import com.naryzach.skilog.data.settings.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -75,12 +76,23 @@ class DayViewModel(private val c: AppContainer, val id: String) : ViewModel() {
         message.value = if (a == null) "Couldn't re-analyse this day." else "Found ${a.stats.runCount} runs and ${a.stats.liftCount} lifts."
     }
 
+    /** Set after a merge, while it can still be undone from the message at the bottom. */
+    val merged = MutableStateFlow<MergeResult.Merged?>(null)
+
     fun mergeWith(otherIds: List<String>) = viewModelScope.launch {
         busy.value = true
-        val merged = c.sessions.merge(id, otherIds, config())
-        if (merged != null) reloadTrack()
+        when (val result = c.sessions.merge(id, otherIds, config())) {
+            is MergeResult.Merged -> { reloadTrack(); merged.value = result }
+            is MergeResult.Refused -> message.value = result.reason
+        }
         busy.value = false
-        message.value = if (merged == null) "Couldn't merge those recordings." else "Merged into one day (${merged.runCount} runs, ${merged.liftCount} lifts)."
+    }
+
+    fun undoMerge(result: MergeResult.Merged) = viewModelScope.launch {
+        busy.value = true
+        c.sessions.undoMerge(result.undo)
+        reloadTrack()
+        busy.value = false
     }
 
     fun changeType(segmentId: Long, type: SegmentType) = viewModelScope.launch {

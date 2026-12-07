@@ -65,20 +65,33 @@ object NotificationText {
     fun savedTitle(runCount: Int, mountain: String): String =
         if (mountain.isBlank()) "Day saved · ${runs(runCount)}" else "$mountain saved · ${runs(runCount)}"
 
+    /** Says when an armed lap is going to start, for the screen and the notification. */
+    fun lapTrigger(lap: LapLive, u: UnitSystem): String {
+        val drop = Units.height(LapDetector.CONFIRM_DROP_M, u)
+        return when (if (lap.waitingForLift) LapDetector.Trigger.LIFT else lap.trigger) {
+            LapDetector.Trigger.SPEED -> "Starts as soon as you pass ${Units.speed(LapDetector.START_SPEED, u)}."
+            LapDetector.Trigger.LIFT -> "Waiting until you get off the lift."
+            LapDetector.Trigger.DOWNHILL -> "Starts once you're moving and $drop below where you set off. Timed from your push-off."
+            LapDetector.Trigger.CONFIRMING -> "Starts after ${Units.height(lap.dropLeftM, u)} more downhill. Timed from your push-off."
+            LapDetector.Trigger.MANUAL -> "Auto start is off. Tap Start now when you're ready."
+        }
+    }
+
     private fun lapContent(s: LiveState, u: UnitSystem, daySummary: String, sub: String): NotificationContent {
         val lap = s.lap
         return if (lap.phase == LapPhase.ARMED) {
-            if (lap.waitingForLift) {
-                NotificationContent(
-                    title = "Fast lap · on the lift", text = "Waiting until you get off the lift",
-                    bigText = "Timing will wait while you're on the lift, then start when you set off.\nThe day so far: $daySummary", subText = sub, chip = "Lift",
-                )
-            } else {
-                NotificationContent(
-                    title = "Fast lap · ready", text = "Set off when you're ready",
-                    bigText = "Timing starts the moment you set off and ends when you stop.\nThe day so far: $daySummary", subText = sub, chip = "Ready",
-                )
+            val trigger = if (lap.waitingForLift) LapDetector.Trigger.LIFT else lap.trigger
+            val (title, text, chip) = when (trigger) {
+                LapDetector.Trigger.LIFT -> Triple("Fast lap · on the lift", "Waiting until you get off the lift", "Lift")
+                LapDetector.Trigger.SPEED -> Triple("Fast lap · ready", "Starts when you pass ${Units.speed(LapDetector.START_SPEED, u)}", "Ready")
+                LapDetector.Trigger.DOWNHILL -> Triple("Fast lap · ready", "Starts once you head downhill", "Ready")
+                LapDetector.Trigger.CONFIRMING -> Triple("Fast lap · starting", "${Units.height(lap.dropLeftM, u)} more downhill", "Starting")
+                LapDetector.Trigger.MANUAL -> Triple("Fast lap · manual start", "Tap Start now when you're ready", "Manual")
             }
+            NotificationContent(
+                title = title, text = text,
+                bigText = "${lapTrigger(lap, u)}\nThe day so far: $daySummary", subText = sub, chip = chip,
+            )
         } else {
             val now = "${Units.speed(lap.speedMps, u)} · top ${Units.speed(lap.topSpeedMps, u)}"
             NotificationContent(

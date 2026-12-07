@@ -27,8 +27,11 @@ are at. Everything stays on the phone unless you back it up.
   OpenStreetMap for places that aren't listed, and "add a mountain here" for the rest.
 - **Analytics** for a day (map coloured by speed, altitude / speed profile with runs and lifts shaded, every run and lift), a
   season, a mountain (heat map of everywhere you skied) and all time. Records, fastest runs, season comparison, goals.
-- **Fast laps**: tap *Fast lap* (on the Ski screen or in the notification), then ski. Timing starts when you set off and ends when you
-  stop (or start and end it by hand; both are options). While a lap is armed or running SkiLog asks the GPS for its fastest rate
+- **Fast laps**: tap *Fast lap* (on the Ski screen or in the notification), then ski. Timing counts from when you set off and ends when
+  you stop (or start and end it by hand; both are options, and *Auto* beside the button switches automatic starting off). With no
+  sign of a lift, the clock starts as soon as you pass about 9 km/h (6 mph), and the lap is thrown away if you then climb instead of
+  going down (a chair pulling away). After a lift ride, or armed at the bottom of a run, it waits until you have dropped a few
+  metres, still counting from your push-off. The armed card and the notification say which of these it is waiting for. While a lap is armed or running SkiLog asks the GPS for its fastest rate
   (every 100 ms; the screen shows the rate your phone really delivers), reads the motion sensor for G-force, and records
   heading and satellite count with every fix. The phone buzzes when it is ready, when timing starts and when it ends, so it
   can stay in a pocket. Each lap gets its time to the hundredth, splits at 25 / 50 / 75 % of the vertical, top and average speed,
@@ -73,9 +76,12 @@ gradlew.bat :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:bund
 
 - Package / application id `com.naryzach.skilog`; the debug build is `com.naryzach.skilog.debug` and installs next to the release one.
   Android 8+ (minSdk 26), built for Android 16 (target and compile SDK 36), AGP 9.4, Kotlin 2.2. Use JDK 21 (set `JAVA_HOME` if it is not the default); on Linux or macOS run `sh ./gradlew` instead of `gradlew.bat`.
+- **Merging recordings**: two or more recordings of the same ski day can be combined (from the Days list or inside a day). Where
+  they overlap in time only one of them supplies the GPS points, hand corrections are kept, and the merge can be undone from the
+  message that follows it.
 - The release build is shrunk with R8 and signed only when a key is configured (`keystore.properties`, see `RELEASING.md`, which also
-  lists the Google Play steps). `PRIVACY.md` is a draft privacy policy. `SkiLog-debug.apk` in the project folder is a copy of the last debug build.
-- 154 unit tests: the segmenter (including 180 random simulated days and an accuracy check against a noise-free copy of the same
+  lists the Google Play steps). `PRIVACY.md` is the privacy policy. `SkiLog-debug.apk` in the project folder is a copy of the last debug build.
+- 179 unit tests: the segmenter (including 180 random simulated days and an accuracy check against a noise-free copy of the same
   day), the track codec, GPX, mountain matching against the real bundled list, analytics, units, altitude fusion, the
   notification wording (including the fast-lap states), auto-stop, the OpenStreetMap lookup, pinned self-signed HTTPS (against a
   local test server), and the fast-lap pieces (timing

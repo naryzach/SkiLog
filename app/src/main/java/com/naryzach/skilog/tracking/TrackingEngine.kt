@@ -67,6 +67,9 @@ data class LapLive(
     val message: String? = null,
     /** True while armed on a lift, waiting until the person gets off before starting the lap. */
     val waitingForLift: Boolean = false,
+    /** What an armed lap is waiting for, and how far down it still has to go while confirming. */
+    val trigger: LapDetector.Trigger = LapDetector.Trigger.SPEED,
+    val dropLeftM: Double = LapDetector.CONFIRM_DROP_M,
 )
 
 /** Everything the live screen and the notification show. */
@@ -266,14 +269,23 @@ class TrackingEngine(
         recentFixes.clear()
         val now = nowForLap()
         val fresh = LapLive(lastLapId = st.lap.lastLapId, lastLapAt = st.lap.lastLapAt, lapsThisDay = lapIndex, satellites = satellites)
-        val onLift = st.activity == Activity.LIFT
+        // the analysis goes on saying "lift" for a while after one ends, so ask the altitude as well
+        val onLift = st.activity == Activity.LIFT && LapDetector.isClimbing(builder.build())
         if (settings.lapAutoStart) {
-            detector.arm(now, onLift = onLift)
-            publish(st.copy(lap = fresh.copy(phase = LapPhase.ARMED, armedAt = now, waitingForLift = onLift)))
+            detector.arm(now, onLift = onLift, atBottom = LapDetector.justSkiedDown(st.segments, st.altM))
+            publish(st.copy(lap = fresh.copy(phase = LapPhase.ARMED, armedAt = now, waitingForLift = onLift, trigger = detector.trigger)))
         } else {
             detector.startNow(now)
             publish(st.copy(lap = fresh.copy(phase = LapPhase.ACTIVE, startTime = now, waitingForLift = false)))
         }
+    }
+
+    /** The fast-lap settings can be changed in the middle of a day, including while a lap is armed. */
+    fun setLapOptions(appSettings: AppSettings) = handler.post {
+        settings = settings.copy(lapAutoStart = appSettings.lapAutoStart, lapAutoEnd = appSettings.lapAutoEnd, lapSensors = appSettings.lapSensors)
+        detector.setAuto(appSettings.lapAutoStart, appSettings.lapAutoEnd)
+        val st = _state.value
+        if (st.lap.phase == LapPhase.ARMED) publish(st.copy(lap = st.lap.copy(trigger = detector.trigger)))
     }
 
     /** Start timing right now instead of waiting for movement. */
@@ -308,10 +320,43 @@ class TrackingEngine(
     private fun handleLapEvent(e: LapDetector.Event) {
         val st = _state.value
         when (e) {
-            is LapDetector.Event.Started -> publish(st.copy(lap = st.lap.copy(phase = LapPhase.ACTIVE, startTime = e.time, topSpeedMps = 0.0, distanceM = 0.0, maxG = Double.NaN, waitingForLift = false)))
+            is LapDetector.Event.Started -> {
+                // the start is confirmed a few seconds after the push-off, so count what has happened since
+                val (distance, top, g) = sinceStart(e.time)
+                publish(st.copy(lap = st.lap.copy(phase = LapPhase.ACTIVE, startTime = e.time, topSpeedMps = top, distanceM = distance, maxG = g, waitingForLift = false, message = null)))
+            }
+            LapDetector.Event.Aborted -> publish(
+                st.copy(
+                    lap = st.lap.copy(
+                        phase = LapPhase.ARMED, startTime = 0L, topSpeedMps = 0.0, distanceM = 0.0, maxG = Double.NaN, waitingForLift = true,
+                        trigger = LapDetector.Trigger.LIFT, message = "That was a lift, not a run. Still ready for your lap.",
+                    ),
+                ),
+            )
             is LapDetector.Event.Ended -> finishLap(e.time)
             LapDetector.Event.ArmTimedOut -> publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE, waitingForLift = false, message = "Fast lap cancelled: nobody set off.")))
         }
+    }
+
+    /** Distance, top speed and peak G from [start] up to (not including) the newest fix, which [lapTick] adds itself. */
+    private fun sinceStart(start: Long): Triple<Double, Double, Double> {
+        val track = builder.build()
+        var distance = 0.0
+        var top = 0.0
+        var peak = Double.NaN
+        for (i in 0 until track.size - 1) {
+            if (track.t[i] < start) continue
+            val speed = track.speed[i]
+            if (!speed.isNaN()) top = max(top, speed.coerceAtMost(JUMP_MPS))
+            val g = track.gForce?.get(i)?.toDouble() ?: Double.NaN
+            if (!g.isNaN()) peak = if (peak.isNaN()) g else max(peak, g)
+            if (i > 0 && track.t[i - 1] >= start) {
+                val dt = (track.t[i] - track.t[i - 1]) / 1000.0
+                val step = Geo.distance(track.lat[i - 1], track.lon[i - 1], track.lat[i], track.lon[i])
+                if (dt in 0.0..5.0 && step <= JUMP_MPS * max(dt, 0.1)) distance += step
+            }
+        }
+        return Triple(distance, top, peak)
     }
 
     /** Measures the lap from the points recorded so far and saves it with the day. */
@@ -424,18 +469,18 @@ class TrackingEngine(
             analyzeNow(time)
         }
         val rate = fixRate(time)
-        if (lapMode) lapTick(time, lat, lon, speed, g, rate)
+        if (lapMode) lapTick(time, lat, lon, alt, speed, g, rate)
     }
 
     /** Feeds the lap detector and updates the live lap numbers. */
-    private fun lapTick(t: Long, lat: Double, lon: Double, doppler: Double, g: Float, rate: Double) {
+    private fun lapTick(t: Long, lat: Double, lon: Double, alt: Double, doppler: Double, g: Float, rate: Double) {
         // trust the GPS chip's speed when it gives one; fall back to movement over two seconds when it is missing or reads zero
         val fromPositions = displacementSpeed(t, lat, lon)
         // Once the chip has shown it reports a real speed, a zero from it means "stopped" (the two-second position baseline would
         // only make a stop look slower than it was). Until then a zero can mean the chip gives no speed at all.
         if (!doppler.isNaN() && doppler > 1.0) chipReportsSpeed = true
         val v = (if (!doppler.isNaN() && (doppler > 0.3 || chipReportsSpeed)) doppler else fromPositions).coerceIn(0.0, 80.0)
-        detector.onSample(t, v, _state.value.activity)?.let { handleLapEvent(it) }
+        detector.onSample(t, v, _state.value.activity, alt)?.let { handleLapEvent(it) }
         val st = _state.value
         val lap = st.lap
         if (lap.phase == LapPhase.NONE) return
@@ -452,7 +497,7 @@ class TrackingEngine(
             }
             if (!g.isNaN()) peak = if (peak.isNaN()) g.toDouble() else max(peak, g.toDouble())
         }
-        _state.value = st.copy(lap = lap.copy(speedMps = v, topSpeedMps = top, distanceM = dist, maxG = peak, fixHz = rate, satellites = satellites, waitingForLift = detector.waitingForLift))
+        _state.value = st.copy(lap = lap.copy(speedMps = v, topSpeedMps = top, distanceM = dist, maxG = peak, fixHz = rate, satellites = satellites, waitingForLift = detector.waitingForLift, trigger = detector.trigger, dropLeftM = detector.dropLeftM))
     }
 
     // ---- live analysis ------------------------------------------------------------------------------

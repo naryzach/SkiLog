@@ -3,6 +3,7 @@ package com.naryzach.skilog.data.repo
 import androidx.room.withTransaction
 import com.naryzach.skilog.core.Analysis
 import com.naryzach.skilog.core.Mountain
+import com.naryzach.skilog.core.Segment
 import com.naryzach.skilog.core.Segmenter
 import com.naryzach.skilog.core.SegmenterConfig
 import com.naryzach.skilog.core.SegmentType
@@ -138,41 +139,101 @@ class SessionRepository(private val db: AppDatabase) {
         return true
     }
 
+    /** Everything needed to put the recordings back as they were before a merge. */
+    class MergeUndo(
+        val sessions: List<SessionEntity>,
+        val segments: List<SegmentEntity>,
+        val blobs: List<TrackBlobEntity>,
+        val laps: List<LapEntity>,
+    )
+
+    sealed interface MergeResult {
+        /** [lostEdits] counts hand corrections that no longer line up with a run or lift after the merge. */
+        data class Merged(val session: SessionEntity, val undo: MergeUndo, val lostEdits: Int) : MergeResult
+        data class Refused(val reason: String) : MergeResult
+    }
+
     /**
-     * Merges [otherIds] into [keepId]: combines their GPS tracks chronologically, re-runs run/lift detection,
-     * preserves notes/conditions/mountain/fast laps from every recording, and removes the absorbed sessions.
+     * Merges [otherIds] into [keepId]: combines their GPS tracks chronologically, re-runs run/lift detection (keeping hand
+     * corrections), preserves notes/conditions/mountain/fast laps from every recording, and removes the absorbed sessions.
+     * Refuses, changing nothing, if they are not one ski day or any of their tracks cannot be read.
      */
-    suspend fun merge(keepId: String, otherIds: List<String>, cfg: SegmenterConfig): SessionEntity? {
+    suspend fun merge(keepId: String, otherIds: List<String>, cfg: SegmenterConfig): MergeResult {
+        val failed = MergeResult.Refused("Couldn't merge those recordings.")
         val toAbsorb = otherIds.filter { it != keepId }.distinct()
-        if (toAbsorb.isEmpty()) return null
-        val keep = sessions.get(keepId)?.takeIf { it.isFinished } ?: return null
+        if (toAbsorb.isEmpty()) return failed
+        val keep = sessions.get(keepId)?.takeIf { it.isFinished } ?: return failed
         val others = toAbsorb.mapNotNull { sessions.get(it)?.takeIf { s -> s.isFinished } }
-        if (others.isEmpty()) return null
+        if (others.size != toAbsorb.size) return failed
 
         val allSessions = (listOf(keep) + others).sortedBy { it.startTime }
-        val loadedTracks = allSessions.mapNotNull { loadTrack(it.id)?.takeIf { t -> !t.isEmpty } }
-        if (loadedTracks.isEmpty()) return null
+        MergeRules.refusal(allSessions)?.let { return MergeResult.Refused(it) }
+        val loaded = allSessions.map { s ->
+            loadTrack(s.id) ?: return MergeResult.Refused("The GPS track of ${s.displayTitle} (${s.date}) can't be read, so nothing was merged.")
+        }
+        if (loaded.all { it.isEmpty }) return failed
+        val undo = MergeUndo(
+            sessions = allSessions,
+            segments = allSessions.flatMap { segments.listFor(it.id) },
+            blobs = allSessions.mapNotNull { s -> tracks.blob(s.id)?.let { TrackBlobEntity(s.id, it) } },
+            laps = allSessions.flatMap { db.lapDao().listFor(it.id) },
+        )
 
         val (mergedTrack, analysis, blob) = withContext(Dispatchers.Default) {
-            val merged = Track.merge(loadedTracks)
-            val analyzed = Segmenter.analyze(merged, cfg)
-            val encoded = TrackCodec.encode(merged)
-            Triple(merged, analyzed, encoded)
+            val merged = Track.merge(loaded)
+            Triple(merged, Segmenter.analyze(merged, cfg), TrackCodec.encode(merged))
         }
-        val mergedSession = mergeSessionMetadata(keep, allSessions, mergedTrack, analysis)
+        val carried = withContext(Dispatchers.Default) { carryOverEdits(mergedTrack, analysis.segments, undo.segments.filter { it.edited }, cfg) }
+        val finalSegments = carried.segments.map { it.first }
+        val stats = Segmenter.aggregate(finalSegments, analysis.stats.trackDistanceM, analysis.stats.maxAlt, analysis.stats.minAlt, analysis.stats.elapsedMs)
+        val mergedSession = mergeSessionMetadata(keep, allSessions, mergedTrack, analysis.copy(segments = finalSegments, stats = stats))
         db.withTransaction {
-            val allLaps = allSessions.flatMap { db.lapDao().listFor(it.id) }.sortedBy { it.startTime }
-            allLaps.forEachIndexed { idx, lap -> db.lapDao().moveToSession(lap.id, keepId, idx) }
+            undo.laps.sortedBy { it.startTime }.forEachIndexed { idx, lap -> db.lapDao().moveToSession(lap.id, keepId, idx) }
             sessions.update(mergedSession)
             tracks.putBlob(TrackBlobEntity(keepId, blob))
             segments.deleteFor(keepId)
-            segments.insertAll(analysis.segments.mapIndexed { i, seg -> SegmentEntity.from(keepId, i, seg) })
+            segments.insertAll(carried.segments.mapIndexed { i, (seg, edited) -> SegmentEntity.from(keepId, i, seg, edited) })
             for (other in others) sessions.delete(other.id)
         }
-        return mergedSession
+        return MergeResult.Merged(mergedSession, undo, carried.lost)
     }
 
+    /** Puts the recordings of a merge back exactly as they were. */
+    suspend fun undoMerge(undo: MergeUndo) {
+        db.withTransaction {
+            for (s in undo.sessions) save(s)
+            for (s in undo.sessions) segments.deleteFor(s.id)
+            segments.insertAll(undo.segments)
+            for (b in undo.blobs) tracks.putBlob(b)
+            for (lap in undo.laps) db.lapDao().moveToSession(lap.id, lap.sessionId, lap.idx)
+        }
+    }
+
+    /** Segments after a merge, each marked if it carries a hand correction, and how many corrections found no home. */
+    internal class CarriedEdits(val segments: List<Pair<Segment, Boolean>>, val lost: Int)
+
     companion object {
+        /**
+         * Re-applies "that was actually a lift" corrections to a freshly analysed day: each goes to the segment it shares most
+         * time with, provided that overlap is at least half of both.
+         */
+        internal fun carryOverEdits(track: Track, fresh: List<Segment>, edits: List<SegmentEntity>, cfg: SegmenterConfig): CarriedEdits {
+            val out = fresh.map { it to false }.toMutableList()
+            var lost = 0
+            for (edit in edits.sortedByDescending { it.durationMs }) {
+                fun shared(s: Segment) = minOf(s.endTime, edit.endTime) - maxOf(s.startTime, edit.startTime)
+                val best = out.indices.filter { !out[it].second }.maxByOrNull { shared(out[it].first) }
+                val seg = best?.let { out[it].first }
+                if (best == null || seg == null || shared(seg) <= 0 || shared(seg) * 2 < edit.durationMs || shared(seg) * 2 < seg.durationMs) {
+                    lost++
+                    continue
+                }
+                val changed = if (seg.type == edit.segmentType) seg else Segmenter.rebuild(track, seg.startIdx, seg.endIdx, edit.segmentType, cfg)
+                if (changed == null) lost++ else out[best] = changed to true
+            }
+            return CarriedEdits(out, lost)
+        }
+
         internal fun mergeSessionMetadata(
             keep: SessionEntity,
             orderedSessions: List<SessionEntity>,

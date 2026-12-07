@@ -1,6 +1,6 @@
 # SkiLog privacy policy
 
-*Draft: add your contact line and date before publishing, and host this page at a public address for the Play Console.*
+*Effective December 7, 2026. The published copy is at https://naryzach.github.io/privacy/skilog.html.*
 
 SkiLog is a ski tracker that keeps your data on your phone. It has no accounts, no advertising, no analytics and no third-party SDKs.
 
@@ -12,7 +12,8 @@ SkiLog is a ski tracker that keeps your data on your phone. It has no accounts, 
 - What you type: day titles, notes, ratings, conditions, mountain names.
 
 SkiLog asks for location only while the app is in use; it does not ask for background location. Recording keeps going with the
-screen off as a foreground service with a visible notification.
+screen off as a foreground service with a visible notification. While the app is open and you are not recording, it may read the
+phone's last known position to show which ski area you are near and to centre the map.
 
 ## Where it goes
 
@@ -22,12 +23,14 @@ screen off as a foreground service with a visible notification.
   (server.arcgisonline.com) and, for the ski-piste overlay, from OpenSnowMap (tiles.opensnowmap.org). A tile request names which
   tile is wanted (zoom level, column and row), so those servers can tell roughly which part of the world you are looking at, plus
   your IP address. Nothing else is sent, and your own tracks are never sent. Tiles are kept on the phone so they load again
-  without the network, and *Save offline* on a mountain keeps all of its tiles. The *Clean* style draws only your tracks and uses no tiles.
+  without the network, and *Save offline* on a mountain keeps all of its tiles. Maps open in the Trails style; the *Clean* style
+  draws only your tracks and uses no tiles.
 - **Mountain lookup (optional, on by default, can be turned off in Settings).** If you ski somewhere that is not in the built-in list
   of ski areas, the app can ask the OpenStreetMap Overpass service (overpass-api.de) which ski area covers that spot. It sends only
   the position rounded to about 100 metres, nothing that identifies you. Like any web request, the server sees your IP address.
 - **Backups you set up.** If you choose a folder (Google Drive, OneDrive, Dropbox ...) or a WebDAV server (a NAS), the backup file is
-  written there, to a place you control, and the NAS password is kept on the phone, encrypted with the Android Keystore.
+  written there, to a place you control, and the NAS password is kept on the phone, encrypted with the Android Keystore. With an
+  `http://` address instead of `https://`, the password and files travel unencrypted.
 - **Files you export or share.** GPX, CSV and backup files go only where you send them.
 - **Android's own backup.** If you have Google's device backup turned on in the phone's settings, Android may include the app's data
   (not the stored NAS password) in your Google account backup. That is controlled by the phone, not by SkiLog.
@@ -43,4 +46,4 @@ SkiLog is not directed at children and does not knowingly collect anything from 
 
 ## Contact
 
-[your name and contact email]
+Ryan (naryzach): ryan5071@gmail.com

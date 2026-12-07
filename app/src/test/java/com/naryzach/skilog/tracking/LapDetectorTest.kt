@@ -209,4 +209,65 @@ class LapDetectorTest {
         assertEquals(LapDetector.Phase.IDLE, d.phase)
         assertFalse(d.waitingForLift)
     }
+
+    /** Stands for five seconds at [height], then moves off at 3 m/s until the lap starts. Returns the time reached. */
+    private fun setOff(d: LapDetector, height: Double): Long {
+        var t = t0
+        repeat(5) { t += 1000L; assertNull(d.onSample(t, 0.0, altitude = height)) }
+        t += 1000L
+        assertNull(d.onSample(t, 3.0, altitude = height))
+        t += 1000L
+        assertTrue(d.onSample(t, 3.0, altitude = height) is Event.Started)
+        return t
+    }
+
+    @Test fun aStartThatThenClimbsIsTakenBackAndStaysArmed() {
+        val d = LapDetector()
+        d.arm(t0)
+        assertEquals(LapDetector.Trigger.SPEED, d.trigger)
+        var t = setOff(d, 100.0)
+        var takenBack = false
+        for (k in 1..15) {
+            t += 1000L
+            if (d.onSample(t, 3.0, altitude = 100.0 + k) is Event.Aborted) { takenBack = true; break }
+        }
+        assertTrue(takenBack)
+        assertEquals(LapDetector.Phase.ARMED, d.phase)
+        assertTrue(d.waitingForLift)
+        assertEquals(LapDetector.Trigger.LIFT, d.trigger)
+    }
+
+    @Test fun onceItHasGoneDownhillALaterClimbDoesNotTakeItBack() {
+        val d = LapDetector()
+        d.arm(t0)
+        var t = setOff(d, 100.0)
+        for (k in 1..10) { t += 1000L; assertNull(d.onSample(t, 8.0, altitude = 100.0 - 2 * k)) }
+        for (k in 1..20) { t += 1000L; assertNull(d.onSample(t, 6.0, altitude = 80.0 + 2 * k)) }
+        assertEquals(LapDetector.Phase.ACTIVE, d.phase)
+    }
+
+    @Test fun switchingAutoStartOffLeavesItArmed() {
+        val d = LapDetector()
+        d.arm(t0)
+        d.setAuto(start = false, end = true)
+        assertEquals(LapDetector.Trigger.MANUAL, d.trigger)
+        assertTrue(feed(d, List(20) { 12.0 }).isEmpty())
+        assertEquals(LapDetector.Phase.ARMED, d.phase)
+        d.setAuto(start = true, end = true)
+        assertEquals(LapDetector.Trigger.SPEED, d.trigger)
+    }
+
+    @Test fun afterALiftItSaysHowMuchFurtherDownBeforeItFires() {
+        val d = LapDetector()
+        d.arm(t0, onLift = true)
+        var t = t0
+        repeat(6) { t += 1000L; d.onSample(t, 0.1, Activity.RESTING, 100.0) }
+        assertEquals(LapDetector.Trigger.DOWNHILL, d.trigger)
+        repeat(2) { t += 1000L; d.onSample(t, 3.0, Activity.MOVING, 100.0) }
+        assertEquals(LapDetector.Trigger.CONFIRMING, d.trigger)
+        assertEquals(LapDetector.CONFIRM_DROP_M, d.dropLeftM, 0.01)
+        repeat(4) { t += 1000L; d.onSample(t, 3.0, Activity.MOVING, 97.0) }
+        assertEquals(2.0, d.dropLeftM, 0.8)
+    }
 }
+

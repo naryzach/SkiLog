@@ -1,14 +1,23 @@
 package com.naryzach.skilog.data
 
+import com.naryzach.skilog.core.Geo
+import com.naryzach.skilog.core.SegmentType
 import com.naryzach.skilog.core.Segmenter
+import com.naryzach.skilog.core.SegmenterConfig
 import com.naryzach.skilog.core.SimDay
 import com.naryzach.skilog.core.Track
 import com.naryzach.skilog.core.TrackBuilder
+import com.naryzach.skilog.data.db.SegmentEntity
 import com.naryzach.skilog.data.db.SessionEntity
+import com.naryzach.skilog.data.repo.MergeRules
 import com.naryzach.skilog.data.repo.SessionRepository
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 
 class MergeTest {
 
@@ -117,4 +126,83 @@ class MergeTest {
         assertEquals("RECORDED", merged.source)
         assertEquals(2, merged.pointCount)
     }
+
+    private val t0 = 1_800_000_000_000L
+
+    /** The same recording as seen by a second receiver: [eastM] to one side, started [lateMs] later. */
+    private fun second(tr: Track, eastM: Double, lateMs: Long, speeds: Boolean): Track {
+        val b = TrackBuilder(tr.size)
+        val dLon = eastM / Geo.metresPerDegreeLon(tr.lat[0])
+        for (i in 0 until tr.size) b.add(tr.t[i] + lateMs, tr.lat[i], tr.lon[i] + dLon, tr.alt[i] + 20.0, if (speeds) tr.speed[i] else Double.NaN, tr.acc[i])
+        return b.build()
+    }
+
+    @Test
+    fun twoRecordingsOfTheSameTimeDoNotAddDistance() {
+        val day = SimDay(seed = 1, startTime = t0).lap().lap().track()
+        val alone = Segmenter.analyze(day).stats
+        // GPS gives both the same clock, give or take a fraction of a second
+        for (offsetMs in listOf(0L, 500L)) for (speeds in listOf(true, false)) {
+            val both = Segmenter.analyze(Track.merge(listOf(day, second(day, 12.0, offsetMs, speeds)))).stats
+            assertEquals("runs, offset=$offsetMs speeds=$speeds", alone.runCount, both.runCount)
+            assertEquals("distance, offset=$offsetMs speeds=$speeds", alone.distanceM, both.distanceM, alone.distanceM * 0.02)
+        }
+        // one started when the other was already going, and carried on after it stopped
+        fun part(tr: Track, range: IntRange) = TrackBuilder().apply {
+            for (i in range) add(tr.t[i], tr.lat[i], tr.lon[i], tr.alt[i], tr.speed[i], tr.acc[i])
+        }.build()
+        val early = part(day, 0 until day.size * 2 / 3)
+        val late = part(second(day, 12.0, 0L, speeds = true), day.size / 3 until day.size)
+        val joined = Segmenter.analyze(Track.merge(listOf(early, late))).stats
+        assertEquals(alone.runCount, joined.runCount)
+        assertEquals(alone.distanceM, joined.distanceM, alone.distanceM * 0.03)
+    }
+
+    @Test
+    fun theSecondRecordingStillFillsABreakInTheFirst() {
+        val full = SimDay(seed = 1, startTime = t0).flat(300).track()
+        val holed = TrackBuilder().apply {
+            for (i in 0 until full.size) if (i !in 100..199) add(full.t[i], full.lat[i], full.lon[i], full.alt[i], full.speed[i], full.acc[i])
+        }.build()
+        val merged = Track.merge(listOf(holed, second(full, 5.0, 0L, speeds = false)))
+        assertEquals(full.size, merged.size)
+    }
+
+    private fun session(id: String, start: String, end: String) = SessionEntity(
+        id = id, zoneId = "America/Los_Angeles",
+        startTime = Instant.parse(start).toEpochMilli(), endTime = Instant.parse(end).toEpochMilli(),
+    )
+
+    @Test
+    fun onlyRecordingsOfOneSkiDayMayBeMerged() {
+        val morning = session("a", "2026-12-05T17:00:00Z", "2026-12-05T19:00:00Z")
+        val evening = session("b", "2026-12-06T03:00:00Z", "2026-12-06T05:00:00Z") // still the 5th locally
+        val weekLater = session("c", "2026-12-12T17:00:00Z", "2026-12-12T19:00:00Z")
+        val nextMorning = session("d", "2026-12-06T17:00:00Z", "2026-12-06T19:00:00Z")
+        assertNull(MergeRules.refusal(listOf(evening, morning)))
+        assertNotNull(MergeRules.refusal(listOf(morning, weekLater)))
+        assertNotNull(MergeRules.refusal(listOf(morning, evening, nextMorning)))
+        // night skiing that runs past midnight
+        val late = session("e", "2026-12-06T06:00:00Z", "2026-12-06T07:30:00Z")
+        val afterMidnight = session("f", "2026-12-06T08:15:00Z", "2026-12-06T09:00:00Z")
+        assertNull(MergeRules.refusal(listOf(late, afterMidnight)))
+        assertFalse(MergeRules.overlaps(listOf(morning, evening)))
+        assertTrue(MergeRules.overlaps(listOf(morning, session("g", "2026-12-05T18:00:00Z", "2026-12-05T20:00:00Z"))))
+    }
+
+    @Test
+    fun aHandCorrectionSurvivesAMerge() {
+        val morning = SimDay(seed = 1, startTime = t0).lap().track()
+        val afternoon = SimDay(seed = 2, startTime = morning.endTime + 3_600_000L).lap().track()
+        val before = Segmenter.analyze(morning).segments.first { it.type == SegmentType.RUN }
+        val edit = SegmentEntity.from("a", 0, before.copy(type = SegmentType.LIFT), edited = true)
+        val merged = Track.merge(listOf(morning, afternoon))
+        val carried = SessionRepository.carryOverEdits(merged, Segmenter.analyze(merged).segments, listOf(edit), SegmenterConfig())
+        assertEquals(0, carried.lost)
+        val changed = carried.segments.single { it.second }.first
+        assertEquals(SegmentType.LIFT, changed.type)
+        assertTrue(changed.startTime < morning.endTime)
+        assertEquals(1, carried.segments.count { it.first.type == SegmentType.RUN })
+    }
 }
+

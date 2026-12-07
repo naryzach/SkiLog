@@ -32,6 +32,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -62,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.naryzach.skilog.data.repo.MergeRules
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.naryzach.skilog.core.SegmentType
 import com.naryzach.skilog.core.Track
@@ -122,13 +125,20 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
     var merging by remember { mutableStateOf(false) }
     var confirmReanalyze by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<Int?>(null) }
     var showRests by remember { mutableStateOf(false) }
     var profileSpeed by remember { mutableStateOf(false) }
     var mapBySpeed by remember { mutableStateOf(true) }
     val u = settings.units
 
+    var selected by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.message.value = null } }
+    val merged by vm.merged.collectAsStateWithLifecycle()
+    LaunchedEffect(merged) {
+        val result = merged ?: return@LaunchedEffect
+        val choice = snackbar.showSnackbar(mergedMessage(result), "Undo", withDismissAction = true, duration = SnackbarDuration.Indefinite)
+        vm.merged.value = null
+        if (choice == SnackbarResult.ActionPerformed) { selected = null; vm.undoMerge(result) }
+    }
 
     val exportGpx = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/gpx+xml")) { uri ->
         if (uri != null) scope.launch {
@@ -157,8 +167,9 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
                                 scope.launch { shareGpx(context, c, id, s?.let { "${it.displayTitle} ${it.date}" } ?: "ski-day") }
                             })
                             DropdownMenuItem({ Text("Save GPX file…") }, { menu = false; exportGpx.launch("${s?.date ?: "ski-day"}-${(s?.mountainName?.ifBlank { null } ?: "ski-day").replace(' ', '-')}.gpx") })
-                            if ((library?.sessions?.size ?: 0) > 1) {
-                                DropdownMenuItem({ Text("Merge with another day…") }, { menu = false; merging = true })
+                            val current = s
+                            if (current != null && library?.sessions.orEmpty().any { it.id != current.id && MergeRules.refusal(listOf(current, it)) == null }) {
+                                DropdownMenuItem({ Text("Merge with another recording…") }, { menu = false; merging = true })
                             }
                             DropdownMenuItem({ Text("Re-analyse runs & lifts") }, { menu = false; confirmReanalyze = true })
                             DropdownMenuItem({ Text("Delete this day") }, { menu = false; confirmDelete = true })
@@ -312,7 +323,7 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
         )
     }
     if (merging && s != null) {
-        val candidates = remember(library, s.id) { library?.sessions?.filter { it.id != s.id }.orEmpty() }
+        val candidates = remember(library, s) { library?.sessions?.filter { it.id != s.id && MergeRules.refusal(listOf(s, it)) == null }.orEmpty() }
         MergeDaysDialog(
             current = s,
             candidates = candidates,
@@ -455,58 +466,32 @@ private fun MergeDaysDialog(
     onDismiss: () -> Unit,
 ) {
     var picked by remember { mutableStateOf(emptySet<String>()) }
-    val sameDay = remember(candidates, current.date) { candidates.filter { it.date == current.date } }
-    val otherDays = remember(candidates, current.date) { candidates.filter { it.date != current.date } }
+    val chosen = listOf(current) + candidates.filter { it.id in picked }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Merge with another day") },
+        title = { Text("Merge with another recording") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Combines the GPS tracks, runs, lifts and fast laps into one day. The other recording will be removed.",
+                    "Only recordings from this ski day are listed. The ones you tick are combined into this one and removed. " + mergeNotes(chosen),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (candidates.isEmpty()) {
-                    Text("There are no other saved days to merge.", style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (sameDay.isNotEmpty()) {
-                            item(key = "hdr-same") {
-                                Text("Same day", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                            }
-                            items(sameDay, key = { it.id }) { other ->
-                                MergeCandidateRow(other, u, checked = other.id in picked) {
-                                    picked = if (other.id in picked) picked - other.id else picked + other.id
-                                }
-                            }
-                        }
-                        if (otherDays.isNotEmpty()) {
-                            item(key = "hdr-other") {
-                                Text(
-                                    if (sameDay.isNotEmpty()) "Other days" else "Saved days",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(top = if (sameDay.isNotEmpty()) 4.dp else 0.dp),
-                                )
-                            }
-                            items(otherDays, key = { it.id }) { other ->
-                                MergeCandidateRow(other, u, checked = other.id in picked) {
-                                    picked = if (other.id in picked) picked - other.id else picked + other.id
-                                }
-                            }
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(candidates, key = { it.id }) { other ->
+                        MergeCandidateRow(other, u, checked = other.id in picked) {
+                            picked = if (other.id in picked) picked - other.id else picked + other.id
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onMerge(picked.toList()) }, enabled = picked.isNotEmpty()) {
+            TextButton(onClick = { onMerge(picked.toList()) }, enabled = picked.isNotEmpty() && MergeRules.refusal(chosen) == null) {
                 Text(if (picked.size > 1) "Merge (${picked.size + 1})" else "Merge")
             }
         },

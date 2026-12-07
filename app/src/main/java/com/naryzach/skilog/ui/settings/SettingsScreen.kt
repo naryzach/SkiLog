@@ -107,7 +107,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenBackup: () -> Unit, onOpenData: () 
             SectionTitle("Fast laps")
             AppCard {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    SwitchRow("Start timing when I move", s.lapAutoStart, "After you tap Fast lap, the clock starts the moment you set off. Off: it starts as soon as you tap.") { scope.launch { c.settings.setLapAutoStart(it) } }
+                    SwitchRow("Start timing when I move", s.lapAutoStart, "After you tap Fast lap, the clock starts when you set off. After a lift ride, or at the bottom of a run, it waits until you're heading downhill. Off: it starts as soon as you tap.") { scope.launch { c.settings.setLapAutoStart(it) } }
                     HorizontalDivider()
                     SwitchRow("Stop timing when I stop", s.lapAutoEnd, "The lap ends when you come to a stop. Off: end it yourself from the screen or the notification.") { scope.launch { c.settings.setLapAutoEnd(it) } }
                     HorizontalDivider()
