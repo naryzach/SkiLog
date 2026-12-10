@@ -20,7 +20,7 @@ class GpxTrack(val name: String, val track: Track)
 object Gpx {
 
     /**
-     * Reads every track in a GPX file. Understands `<ele>`, `<time>` and a `<speed>` extension (metres per second),
+     * Reads every track in a GPX file. Understands `<ele>`, `<time>` and a `<speed>` extension (meters per second),
      * which is what Strava, Garmin and most ski apps export. Points without a time are skipped.
      */
     fun read(input: InputStream): List<GpxTrack> {

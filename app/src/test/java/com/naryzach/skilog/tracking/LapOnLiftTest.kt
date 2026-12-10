@@ -26,7 +26,7 @@ class LapOnLiftTest {
     private fun drive(tr: Track, armAtSec: Long): Outcome {
         val d = LapDetector()
         var activity = Activity.RESTING
-        var analysed = 0L
+        var analyzed = 0L
         var armed = false
         var start: Long? = null
         var noticed: Long? = null
@@ -35,7 +35,7 @@ class LapOnLiftTest {
         for (i in 0 until tr.size) {
             val t = tr.t[i]
             val sec = (t - t0) / 1000
-            if (i < 20 || t - analysed >= 2_000) { analysed = t; analysis = Segmenter.analyze(prefix(tr, i + 1)); activity = analysis.activity }
+            if (i < 20 || t - analyzed >= 2_000) { analyzed = t; analysis = Segmenter.analyze(prefix(tr, i + 1)); activity = analysis.activity }
             if (!armed && sec >= armAtSec) {
                 d.arm(
                     t, onLift = activity == Activity.LIFT && LapDetector.isClimbing(tr, i),

@@ -76,15 +76,15 @@ object TileMath {
     }
 
     /** Computes the best tile zoom level for the current meters-per-pixel on screen. */
-    fun zoomForScale(screenMetresPerPx: Double, lat: Double): Int {
-        if (screenMetresPerPx <= 0.0) return 14
+    fun zoomForScale(screenMetersPerPx: Double, lat: Double): Int {
+        if (screenMetersPerPx <= 0.0) return 14
         val latRad = Math.toRadians(lat)
-        val factor = 156543.034 * cos(latRad) / screenMetresPerPx
+        val factor = 156543.034 * cos(latRad) / screenMetersPerPx
         val z = round(ln(factor.coerceAtLeast(1.0)) / ln(2.0)).toInt()
         return z.coerceIn(12, 16)
     }
 
-    /** Chooses zoom level based on the width of the area in metres. */
+    /** Chooses zoom level based on the width of the area in meters. */
     fun selectZoom(widthM: Double): Int = when {
         widthM < 6_000.0 -> 15
         widthM < 16_000.0 -> 14

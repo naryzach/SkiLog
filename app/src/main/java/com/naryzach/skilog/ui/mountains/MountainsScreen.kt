@@ -74,7 +74,7 @@ fun MountainsScreen(onOpenMountain: (String) -> Unit) {
             if (lib == null) return@Box
             val mountains = Analytics.byMountain(lib.days)
             if (mountains.isEmpty()) {
-                EmptyState(Icons.Filled.Terrain, "No mountains yet", "SkiLog recognises the mountain from where you ski. The ones you've visited are collected here, with totals for each.")
+                EmptyState(Icons.Filled.Terrain, "No mountains yet", "SkiLog recognizes the mountain from where you ski. The ones you've visited are collected here, with totals for each.")
                 return@Box
             }
             val u = lib.settings.units
@@ -133,8 +133,8 @@ class MountainViewModel(private val c: AppContainer, val key: String) : ViewMode
             mountainCoords = m
             if (m != null) {
                 isCached.value = c.terrain.isMountainFullyCached(key)
-                val dLat = m.radiusM / Geo.METRES_PER_DEGREE_LAT
-                val dLon = m.radiusM / Geo.metresPerDegreeLon(m.lat).coerceAtLeast(1000.0)
+                val dLat = m.radiusM / Geo.METERS_PER_DEGREE_LAT
+                val dLon = m.radiusM / Geo.metersPerDegreeLon(m.lat).coerceAtLeast(1000.0)
                 terrainBounds.value = c.terrain.overviewBounds(m.lat - dLat, m.lat + dLat, m.lon - dLon, m.lon + dLon)
             }
 

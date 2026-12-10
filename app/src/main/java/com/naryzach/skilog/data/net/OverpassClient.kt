@@ -48,8 +48,8 @@ class OverpassClient(
         fun query(lat: Double, lon: Double, radiusM: Int): String {
             val la = Math.round(lat * 1000) / 1000.0
             val lo = Math.round(lon * 1000) / 1000.0
-            val dLat = radiusM / Geo.METRES_PER_DEGREE_LAT
-            val dLon = radiusM / Geo.metresPerDegreeLon(la).coerceAtLeast(1_000.0)
+            val dLat = radiusM / Geo.METERS_PER_DEGREE_LAT
+            val dLon = radiusM / Geo.metersPerDegreeLon(la).coerceAtLeast(1_000.0)
             fun f(v: Double) = "%.4f".format(java.util.Locale.US, v)
             return "[out:json][timeout:15][bbox:${f(la - dLat)},${f(lo - dLon)},${f(la + dLat)},${f(lo + dLon)}];" +
                 """nwr["landuse"="winter_sports"]["name"];out tags center 12;"""

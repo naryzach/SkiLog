@@ -50,8 +50,8 @@ class TrackMapTest {
 
         val (newZoom, newPan) = remapViewport(prev, next, w, h, oldZoom, oldPan)
 
-        // Ground scale (metres per pixel) must match
-        assertEquals(prev.metresPerPx / oldZoom, next.metresPerPx / newZoom, 1e-4)
+        // Ground scale (meters per pixel) must match
+        assertEquals(prev.metersPerPx / oldZoom, next.metersPerPx / newZoom, 1e-4)
 
         // Screen center must still project to the exact same geographic coordinates
         val (remappedLat, remappedLon) = next.unproject((w / 2f - newPan.x) / newZoom, (h / 2f - newPan.y) / newZoom)

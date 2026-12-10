@@ -73,7 +73,7 @@ class DayViewModel(private val c: AppContainer, val id: String) : ViewModel() {
         busy.value = true
         val a = c.sessions.reanalyze(id, config())
         busy.value = false
-        message.value = if (a == null) "Couldn't re-analyse this day." else "Found ${a.stats.runCount} runs and ${a.stats.liftCount} lifts."
+        message.value = if (a == null) "Couldn't re-analyze this day." else "Found ${a.stats.runCount} runs and ${a.stats.liftCount} lifts."
     }
 
     /** Set after a merge, while it can still be undone from the message at the bottom. */

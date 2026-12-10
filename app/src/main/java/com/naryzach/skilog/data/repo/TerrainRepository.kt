@@ -200,8 +200,8 @@ class TerrainRepository(
      * is marked and a second try carries on from where it stopped.
      */
     suspend fun prefetchMountain(m: Mountain): Boolean = withContext(Dispatchers.IO) {
-        val dLat = m.radiusM / Geo.METRES_PER_DEGREE_LAT
-        val dLon = m.radiusM / Geo.metresPerDegreeLon(m.lat).coerceAtLeast(1000.0)
+        val dLat = m.radiusM / Geo.METERS_PER_DEGREE_LAT
+        val dLon = m.radiusM / Geo.metersPerDegreeLon(m.lat).coerceAtLeast(1000.0)
         var failures = 0
         for (z in PREFETCH_ZOOMS) {
             val minX = TileMath.lonToTileX(m.lon - dLon, z)
@@ -245,7 +245,7 @@ class TerrainRepository(
         if (style == TerrainStyle.NONE) return@withContext null
         val expanded = overviewBounds(minLat, maxLat, minLon, maxLon)
         val centerLat = (expanded.minLat + expanded.maxLat) / 2.0
-        val widthM = (expanded.maxLon - expanded.minLon) * Geo.METRES_PER_DEGREE_LAT * cos(Math.toRadians(centerLat))
+        val widthM = (expanded.maxLon - expanded.minLon) * Geo.METERS_PER_DEGREE_LAT * cos(Math.toRadians(centerLat))
         val zoom = TileMath.selectZoom(widthM)
 
         val minTileX = TileMath.lonToTileX(expanded.minLon, zoom)

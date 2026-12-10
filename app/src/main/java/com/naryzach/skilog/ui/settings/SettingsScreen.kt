@@ -125,7 +125,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenBackup: () -> Unit, onOpenData: () 
                         "Phones from some makers (OnePlus, Xiaomi, Samsung ...) close apps that run for hours with the screen off. Letting SkiLog run in the background keeps your day from being cut short.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    StatusLine(batteryOk, "Not restricted by battery optimisation", "Battery optimisation may close SkiLog while you ski")
+                    StatusLine(batteryOk, "Not restricted by battery optimization", "Battery optimization may close SkiLog while you ski")
                     StatusLine(notificationsOk, "Notifications are allowed", "Notifications are off: you won't see your runs in the shade")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton({ runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }) { Text("Battery settings") }
@@ -220,7 +220,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenBackup: () -> Unit, onOpenData: () 
         "theme" -> ChoiceDialog("Theme", ThemeMode.entries, s.theme, { it.label }, { scope.launch { c.settings.setTheme(it) } }) { dialog = null }
         "goalVertical" -> NumberDialog(
             "Vertical goal (${Units.heightLabel(u)} per season)", if (s.goalVerticalM > 0) Units.heightValue(s.goalVerticalM, u).roundToInt() else null,
-            { v -> scope.launch { c.settings.setGoalVerticalM(if (u == UnitSystem.IMPERIAL) v * Units.METRES_PER_FOOT else v.toDouble()) } },
+            { v -> scope.launch { c.settings.setGoalVerticalM(if (u == UnitSystem.IMPERIAL) v * Units.METERS_PER_FOOT else v.toDouble()) } },
         ) { dialog = null }
         "goalDays" -> NumberDialog("Days goal (per season)", s.goalDays.takeIf { it > 0 }, { v -> scope.launch { c.settings.setGoalDays(v) } }) { dialog = null }
     }

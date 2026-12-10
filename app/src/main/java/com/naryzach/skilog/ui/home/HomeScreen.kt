@@ -522,7 +522,7 @@ private fun LiveView(
     }
 
     if (confirmStop) ConfirmDialog(
-        "Finish this day?", "SkiLog will work out your runs and lifts and save the day. This can't be resumed afterwards.",
+        "Finish this day?", "SkiLog will work out your runs and lifts and save the day. This can't be resumed afterward.",
         "Finish and save", { TrackingController.stop(context) }, { confirmStop = false },
     )
 }

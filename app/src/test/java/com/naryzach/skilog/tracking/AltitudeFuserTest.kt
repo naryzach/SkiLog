@@ -73,7 +73,7 @@ class AltitudeFuserTest {
         assertEquals(1000.0, f.fuse(0, 5000f, 1000.0, 5f), 0.0)
     }
 
-    @Test fun aStuckBarometerIsDroppedInFavourOfGps() {
+    @Test fun aStuckBarometerIsDroppedInFavorOfGps() {
         val f = AltitudeFuser()
         var last = 0.0
         // GPS climbs 1 m a second for 10 minutes while the pressure reading never changes

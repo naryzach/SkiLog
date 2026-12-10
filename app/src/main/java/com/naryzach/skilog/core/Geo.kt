@@ -10,7 +10,7 @@ import kotlin.math.sqrt
 object Geo {
     private const val EARTH_RADIUS_M = 6_371_008.8
 
-    /** Great-circle distance in metres. */
+    /** Great-circle distance in meters. */
     fun distance(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
         val p1 = Math.toRadians(lat1)
         val p2 = Math.toRadians(lat2)
@@ -20,8 +20,8 @@ object Geo {
         return 2 * EARTH_RADIUS_M * asin(min(1.0, sqrt(a)))
     }
 
-    /** Metres per degree of latitude (close enough to constant for our purposes). */
-    const val METRES_PER_DEGREE_LAT = 111_194.9
+    /** Meters per degree of latitude (close enough to constant for our purposes). */
+    const val METERS_PER_DEGREE_LAT = 111_194.9
 
-    fun metresPerDegreeLon(lat: Double): Double = METRES_PER_DEGREE_LAT * cos(Math.toRadians(lat))
+    fun metersPerDegreeLon(lat: Double): Double = METERS_PER_DEGREE_LAT * cos(Math.toRadians(lat))
 }

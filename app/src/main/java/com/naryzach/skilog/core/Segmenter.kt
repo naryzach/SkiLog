@@ -117,7 +117,7 @@ data class SessionStats(
     val longestRunM: Double = 0.0,
     val biggestDropM: Double = 0.0,
     val steepestDeg: Double = 0.0,
-    /** Everything the phone travelled, runs + lifts + walking. */
+    /** Everything the phone traveled, runs + lifts + walking. */
     val trackDistanceM: Double = 0.0,
     val elapsedMs: Long = 0,
 )
@@ -140,7 +140,7 @@ data class Analysis(
 
 /**
  * Splits a GPS track into runs, lifts, climbs and rests. A pure function of the track, so the live notification,
- * the saved day, an imported GPX file and a "re-analyse" all give the same answer.
+ * the saved day, an imported GPX file and a "re-analyze" all give the same answer.
  *
  * How it works: the altitude is smoothed and cut into rising and falling legs wherever it reverses by more than
  * [SegmenterConfig.legProminenceM] (a lift is a rising leg, a run a falling one). Standing-still stretches are
@@ -264,7 +264,7 @@ object Segmenter {
                 hs = windowMean(c.t, filled, cfg.speedHalfWindowMs)
                 // a median, so one bogus fix can't become the day's top speed
                 spdLight = windowMedian(c.t, filled, 2_000)
-                // The GPS chip's Doppler speed is far steadier than differencing positions, which jitter by a few metres
+                // The GPS chip's Doppler speed is far steadier than differencing positions, which jitter by a few meters
                 for (i in 1 until n) {
                     val dt = (c.t[i] - c.t[i - 1]) / 1000.0
                     step[i] = if (dt <= 5.0) 0.5 * (filled[i - 1] + filled[i]) * dt
@@ -273,7 +273,7 @@ object Segmenter {
                 moveSpeed = windowMedian(c.t, filled, 3_000)
                 rawSpeed = filled
             } else {
-                // no speed from the GPS chip (e.g. a GPX file): positions jitter by a few metres, which differencing turns into
+                // no speed from the GPS chip (e.g. a GPX file): positions jitter by a few meters, which differencing turns into
                 // phantom speed, so smooth them first
                 val sLat = windowMean(c.t, c.lat, 2_000)
                 val sLon = windowMean(c.t, c.lon, 2_000)
@@ -374,7 +374,7 @@ object Segmenter {
         }
     }
 
-    /** Total descent and ascent, ignoring wobbles smaller than [dead] metres (so sensor noise does not add up). */
+    /** Total descent and ascent, ignoring wobbles smaller than [dead] meters (so sensor noise does not add up). */
     internal fun deadbandChange(alt: DoubleArray, a: Int, b: Int, dead: Double): Pair<Double, Double> {
         var ref = alt[a]
         var down = 0.0

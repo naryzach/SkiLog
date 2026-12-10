@@ -37,7 +37,7 @@ data class LapStats(
 }
 
 /**
- * A lap resampled every [stepM] metres along the way, so two laps of the same course can be laid on top of each other:
+ * A lap resampled every [stepM] meters along the way, so two laps of the same course can be laid on top of each other:
  * how far, how long it took to get there, how fast, how high and how many g.
  */
 class LapProfile(
@@ -144,7 +144,7 @@ object Laps {
         )
     }
 
-    /** The lap resampled every [stepM] metres, or null when it is too short. */
+    /** The lap resampled every [stepM] meters, or null when it is too short. */
     fun profile(track: Track, startMs: Long, endMs: Long, cfg: SegmenterConfig = SegmenterConfig(), stepM: Double = 5.0): LapProfile? {
         val p = prepare(track, startMs, endMs, cfg) ?: return null
         val total = p.cum[p.hi]
@@ -176,7 +176,7 @@ object Laps {
         return LapProfile(stepM, distance, timeS, speed, alt, g)
     }
 
-    /** How much slower (+) or faster (-) [a] was than [b] at each metre mark, in seconds. */
+    /** How much slower (+) or faster (-) [a] was than [b] at each meter mark, in seconds. */
     fun gap(a: LapProfile, b: LapProfile): DoubleArray {
         val n = min(a.size, b.size)
         return DoubleArray(n) { a.timeS[it] - b.timeS[it] }

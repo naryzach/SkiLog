@@ -65,7 +65,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-/** A path on the map. [speeds] (m/s, one per point) lets the line be coloured by how fast it was skied. */
+/** A path on the map. [speeds] (m/s, one per point) lets the line be colored by how fast it was skied. */
 class MapLine(
     val lat: DoubleArray,
     val lon: DoubleArray,
@@ -223,7 +223,7 @@ fun TrackMap(
                     // every tile needed to cover the whole canvas, however big or tall the phone's screen is
                     val range = TileMath.rangeCovering(
                         vMinLat, vMaxLat, vMinLon, vMaxLon,
-                        zoom = TileMath.zoomForScale(g.metresPerPx / zoom, (vMinLat + vMaxLat) / 2.0),
+                        zoom = TileMath.zoomForScale(g.metersPerPx / zoom, (vMinLat + vMaxLat) / 2.0),
                         maxTiles = MAX_VISIBLE_TILES, minZoom = MIN_TILE_ZOOM,
                     )
                     val targetZ = range.z
@@ -245,7 +245,7 @@ fun TrackMap(
                         val piece = repo.getTilePiece(terrainStyle, targetZ, tx, ty) ?: continue
                         val pTopLeft = g.project(TileMath.tileYToLat(ty, targetZ), TileMath.tileXToLon(tx, targetZ))
                         val pBottomRight = g.project(TileMath.tileYToLat(ty + 1, targetZ), TileMath.tileXToLon(tx + 1, targetZ))
-                        // neighbouring tiles share the same rounded edge, so there is no hairline gap between them
+                        // neighboring tiles share the same rounded edge, so there is no hairline gap between them
                         val left = pTopLeft.x.roundToInt()
                         val top = pTopLeft.y.roundToInt()
                         val dstW = pBottomRight.x.roundToInt() - left
@@ -296,9 +296,9 @@ fun TrackMap(
             }
 
             // faint graticule
-            val metresPerPx = g.metresPerPx / zoom
-            val gridM = niceDistance(metresPerPx * 90f)
-            val gridPx = (gridM / metresPerPx).toFloat()
+            val metersPerPx = g.metersPerPx / zoom
+            val gridM = niceDistance(metersPerPx * 90f)
+            val gridPx = (gridM / metersPerPx).toFloat()
             if (gridPx > 20f) {
                 var x = ((pan.x % gridPx) + gridPx) % gridPx
                 while (x < size.width) { drawLine(gridColor, Offset(x, 0f), Offset(x, size.height.toFloat()), 1f); x += gridPx }
@@ -356,8 +356,8 @@ fun TrackMap(
             }
 
             // Scale bar
-            val barM = niceDistance(metresPerPx * 70f)
-            val barPx = (barM / metresPerPx).toFloat()
+            val barM = niceDistance(metersPerPx * 70f)
+            val barPx = (barM / metersPerPx).toFloat()
             val y = size.height - 14.dp.toPx()
             val x0 = 12.dp.toPx()
             drawLine(labelColor, Offset(x0, y), Offset(x0 + barPx, y), 2.dp.toPx(), StrokeCap.Round)
@@ -424,8 +424,8 @@ internal fun remapViewport(
 ): Pair<Float, Offset> {
     if (zoom <= 1.001f || w <= 0f || h <= 0f) return 1f to Offset.Zero
     val (centerLat, centerLon) = prev.unproject((w / 2f - pan.x) / zoom, (h / 2f - pan.y) / zoom)
-    val oldMetresPerPx = prev.metresPerPx / zoom
-    val newZoom = (next.metresPerPx / oldMetresPerPx).toFloat().coerceIn(1f, 28f)
+    val oldMetersPerPx = prev.metersPerPx / zoom
+    val newZoom = (next.metersPerPx / oldMetersPerPx).toFloat().coerceIn(1f, 28f)
     if (newZoom <= 1.001f) return 1f to Offset.Zero
     val newCenter = next.project(centerLat, centerLon)
     return newZoom to Offset(w / 2f - newCenter.x * newZoom, h / 2f - newCenter.y * newZoom)
@@ -435,21 +435,21 @@ internal fun remapViewport(
 internal data class MapGeometry(
     private val lat0: Double,
     private val lon0: Double,
-    private val metresPerDegLon: Double,
+    private val metersPerDegLon: Double,
     private val scale: Float,
     private val offsetX: Float,
     private val offsetY: Float,
 ) {
-    val metresPerPx: Double get() = (1.0 / scale)
+    val metersPerPx: Double get() = (1.0 / scale)
 
     fun project(lat: Double, lon: Double): Offset = Offset(
-        ((lon - lon0) * metresPerDegLon).toFloat() * scale + offsetX,
-        ((lat0 - lat) * Geo.METRES_PER_DEGREE_LAT).toFloat() * scale + offsetY,
+        ((lon - lon0) * metersPerDegLon).toFloat() * scale + offsetX,
+        ((lat0 - lat) * Geo.METERS_PER_DEGREE_LAT).toFloat() * scale + offsetY,
     )
 
     fun unproject(x: Float, y: Float): Pair<Double, Double> {
-        val lon = lon0 + (x - offsetX) / (metresPerDegLon * scale)
-        val lat = lat0 - (y - offsetY) / (Geo.METRES_PER_DEGREE_LAT * scale)
+        val lon = lon0 + (x - offsetX) / (metersPerDegLon * scale)
+        val lat = lat0 - (y - offsetY) / (Geo.METERS_PER_DEGREE_LAT * scale)
         return lat to lon
     }
 
@@ -517,23 +517,23 @@ internal data class MapGeometry(
             }
             if (!any && centerLocation != null) {
                 any = true
-                val dLat = 1500.0 / Geo.METRES_PER_DEGREE_LAT
-                val dLon = 1500.0 / Geo.metresPerDegreeLon(centerLocation.first).coerceAtLeast(1000.0)
+                val dLat = 1500.0 / Geo.METERS_PER_DEGREE_LAT
+                val dLon = 1500.0 / Geo.metersPerDegreeLon(centerLocation.first).coerceAtLeast(1000.0)
                 minLat = centerLocation.first - dLat
                 maxLat = centerLocation.first + dLat
                 minLon = centerLocation.second - dLon
                 maxLon = centerLocation.second + dLon
             }
             if (!any) return null
-            val centreLat = (minLat + maxLat) / 2
-            val perLon = Geo.METRES_PER_DEGREE_LAT * cos(Math.toRadians(centreLat))
+            val centerLat = (minLat + maxLat) / 2
+            val perLon = Geo.METERS_PER_DEGREE_LAT * cos(Math.toRadians(centerLat))
             val widthM = max((maxLon - minLon) * perLon, 120.0)
-            val heightM = max((maxLat - minLat) * Geo.METRES_PER_DEGREE_LAT, 120.0)
+            val heightM = max((maxLat - minLat) * Geo.METERS_PER_DEGREE_LAT, 120.0)
             val usableW = w - 2 * margin * 2
             val usableH = h - 2 * margin * 2
             val s = min(usableW / widthM, usableH / heightM).toFloat()
             val offX = (w - (maxLon - minLon).toFloat() * perLon.toFloat() * s) / 2f
-            val offY = (h - (maxLat - minLat).toFloat() * Geo.METRES_PER_DEGREE_LAT.toFloat() * s) / 2f
+            val offY = (h - (maxLat - minLat).toFloat() * Geo.METERS_PER_DEGREE_LAT.toFloat() * s) / 2f
             return MapGeometry(maxLat, minLon, perLon, s, offX, offY)
         }
     }

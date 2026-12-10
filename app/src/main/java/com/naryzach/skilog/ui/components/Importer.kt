@@ -124,7 +124,7 @@ fun rememberImporter(): Importer {
     return remember { Importer(scope, context, c) }
 }
 
-/** The progress bar while importing, and the summary dialog afterwards. Put it where a bar fits at the top of the screen. */
+/** The progress bar while importing, and the summary dialog afterward. Put it where a bar fits at the top of the screen. */
 @Composable
 fun ImportStatus(importer: Importer) {
     importer.progress?.let { p ->

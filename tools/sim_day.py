@@ -56,20 +56,20 @@ class Day:
     def run(self, drop, avg=9.0, slope_deg=15.0, weave=25.0):
         slope = math.tan(math.radians(slope_deg))
         total = drop / slope
-        travelled = 0.0
+        traveled = 0.0
         phase = 0.0
         h0 = self.heading + math.pi
         sx, sy, sz = self.x, self.y, self.z
         speed = 2.0
-        while travelled < total:
+        while traveled < total:
             target = avg * (1.0 + 0.45 * math.sin(phase / 3.0))
             speed += max(-2.5, min(2.5, target - speed))
             step = max(1.0, speed)
-            travelled = min(total, travelled + step)
-            lateral = weave * math.sin(travelled / 40.0)
-            self.x = sx + math.cos(h0) * travelled - math.sin(h0) * lateral
-            self.y = sy + math.sin(h0) * travelled + math.cos(h0) * lateral
-            self.z = sz - travelled * slope
+            traveled = min(total, traveled + step)
+            lateral = weave * math.sin(traveled / 40.0)
+            self.x = sx + math.cos(h0) * traveled - math.sin(h0) * lateral
+            self.y = sy + math.sin(h0) * traveled + math.cos(h0) * lateral
+            self.z = sz - traveled * slope
             phase += 1.0
             self.emit(step)
 
@@ -120,7 +120,7 @@ if __name__ == '__main__':
     full_day(21, 47.7447, -121.0890, (2026, 2, 21), 10, 5, alt_noise=3.5, pos_noise=2.5, speed=False).write_gpx(os.path.join(out, 'stevens-2026-02-21.gpx'), 'Stevens Pass')
     # Snoqualmie (Summit) on a different day
     full_day(31, 47.4240, -121.4160, (2025, 12, 28), 8, 3).write_gpx(os.path.join(out, 'summit-2025-12-28.gpx'), 'Summit')
-    # some hill nobody has heard of (north of Spokane-ish, nothing in the catalogue)
+    # some hill nobody has heard of (north of Spokane-ish, nothing in the catalog)
     full_day(41, 48.2500, -117.0500, (2026, 3, 8), 5, 99, z0=900.0).write_gpx(os.path.join(out, 'unknown-hill-2026-03-08.gpx'), 'Local hill')
     # a short live-feed test: queue, a lift, a rest, a run
     live = Day(5, 46.9278, -121.4820, datetime(2026, 3, 20, 17, 0, 0, tzinfo=timezone.utc), z0=1250.0, speed=False, alt_noise=0.5, pos_noise=1.0)

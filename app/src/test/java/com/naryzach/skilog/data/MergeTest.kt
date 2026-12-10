@@ -132,7 +132,7 @@ class MergeTest {
     /** The same recording as seen by a second receiver: [eastM] to one side, started [lateMs] later. */
     private fun second(tr: Track, eastM: Double, lateMs: Long, speeds: Boolean): Track {
         val b = TrackBuilder(tr.size)
-        val dLon = eastM / Geo.metresPerDegreeLon(tr.lat[0])
+        val dLon = eastM / Geo.metersPerDegreeLon(tr.lat[0])
         for (i in 0 until tr.size) b.add(tr.t[i] + lateMs, tr.lat[i], tr.lon[i] + dLon, tr.alt[i] + 20.0, if (speeds) tr.speed[i] else Double.NaN, tr.acc[i])
         return b.build()
     }

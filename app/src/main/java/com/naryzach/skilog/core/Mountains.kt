@@ -41,7 +41,7 @@ class MountainCatalog(val all: List<Mountain>) {
         var bestDistance = Double.MAX_VALUE
         val cy = cellOf(lat)
         val cx = cellOf(lon)
-        // a cell is 0.25 degrees (at least ~19 km wide at 70 degrees north), so one ring of neighbours is enough for radii up to ~15 km
+        // a cell is 0.25 degrees (at least ~19 km wide at 70 degrees north), so one ring of neighbors is enough for radii up to ~15 km
         for (dy in -1L..1L) for (dx in -1L..1L) {
             val list = grid[(cy + dy) * 100_000L + (cx + dx)] ?: continue
             for (m in list) {
@@ -54,7 +54,7 @@ class MountainCatalog(val all: List<Mountain>) {
 
     /**
      * The mountain most of the track was spent near. Looks at up to ~400 evenly spaced fixes so a day that touches a
-     * neighbouring resort (a drive past, a lift to the next area) still lands on the right one.
+     * neighboring resort (a drive past, a lift to the next area) still lands on the right one.
      */
     fun detect(track: Track): Mountain? {
         if (track.isEmpty) return null

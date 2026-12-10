@@ -334,7 +334,7 @@ class TrackingEngine(
                 ),
             )
             is LapDetector.Event.Ended -> finishLap(e.time)
-            LapDetector.Event.ArmTimedOut -> publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE, waitingForLift = false, message = "Fast lap cancelled: nobody set off.")))
+            LapDetector.Event.ArmTimedOut -> publish(st.copy(lap = st.lap.copy(phase = LapPhase.NONE, waitingForLift = false, message = "Fast lap canceled: nobody set off.")))
         }
     }
 

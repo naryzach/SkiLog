@@ -171,7 +171,7 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
                             if (current != null && library?.sessions.orEmpty().any { it.id != current.id && MergeRules.refusal(listOf(current, it)) == null }) {
                                 DropdownMenuItem({ Text("Merge with another recording…") }, { menu = false; merging = true })
                             }
-                            DropdownMenuItem({ Text("Re-analyse runs & lifts") }, { menu = false; confirmReanalyze = true })
+                            DropdownMenuItem({ Text("Re-analyze runs & lifts") }, { menu = false; confirmReanalyze = true })
                             DropdownMenuItem({ Text("Delete this day") }, { menu = false; confirmDelete = true })
                         }
                     }
@@ -247,7 +247,7 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
                             scaleLabel = { m -> if (u == UnitSystem.IMPERIAL) { if (m >= 1609) "${Units.num(m / 1609.344, 1)} mi" else "${Units.num(m / 0.3048, 0)} ft" } else { if (m >= 1000) "${Units.num(m / 1000, 1)} km" else "${Units.num(m, 0)} m" } },
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Colour runs by speed", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Color runs by speed", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Switch(mapBySpeed, { mapBySpeed = it })
                         }
                         Legend()
@@ -333,8 +333,8 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
         )
     }
     if (confirmReanalyze) ConfirmDialog(
-        "Re-analyse this day?", "SkiLog will work out the runs and lifts again from the GPS points, using your current detection setting. Runs or lifts you changed by hand are reset.",
-        "Re-analyse", { vm.reanalyze() }, { confirmReanalyze = false },
+        "Re-analyze this day?", "SkiLog will work out the runs and lifts again from the GPS points, using your current detection setting. Runs or lifts you changed by hand are reset.",
+        "Re-analyze", { vm.reanalyze() }, { confirmReanalyze = false },
     )
     if (confirmDelete) ConfirmDialog(
         "Delete this day?", "The day and its GPS track are deleted from this phone. Backups already made are not touched.",

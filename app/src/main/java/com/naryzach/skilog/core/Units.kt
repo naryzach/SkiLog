@@ -6,7 +6,7 @@ import kotlin.math.roundToLong
 
 enum class UnitSystem(val label: String, val blurb: String) {
     IMPERIAL("Imperial", "mph, feet, miles"),
-    METRIC("Metric", "km/h, metres, kilometres");
+    METRIC("Metric", "km/h, meters, kilometers");
 
     companion object {
         /** US, Liberia and Myanmar use imperial; everybody else metric. */
@@ -17,8 +17,8 @@ enum class UnitSystem(val label: String, val blurb: String) {
 
 /** All the number-to-text rules in one place so every screen, the notification and the exports agree. */
 object Units {
-    const val METRES_PER_FOOT = 0.3048
-    const val METRES_PER_MILE = 1609.344
+    const val METERS_PER_FOOT = 0.3048
+    const val METERS_PER_MILE = 1609.344
     private const val MPS_TO_MPH = 2.2369363
     private const val MPS_TO_KMH = 3.6
 
@@ -26,20 +26,20 @@ object Units {
     fun speedLabel(u: UnitSystem): String = if (u == UnitSystem.IMPERIAL) "mph" else "km/h"
     fun speed(mps: Double, u: UnitSystem, decimals: Int = 0): String = "${num(speedValue(mps, u), decimals)} ${speedLabel(u)}"
 
-    /** Small vertical measures: feet or metres. */
-    fun heightValue(m: Double, u: UnitSystem): Double = if (u == UnitSystem.IMPERIAL) m / METRES_PER_FOOT else m
+    /** Small vertical measures: feet or meters. */
+    fun heightValue(m: Double, u: UnitSystem): Double = if (u == UnitSystem.IMPERIAL) m / METERS_PER_FOOT else m
     fun heightLabel(u: UnitSystem): String = if (u == UnitSystem.IMPERIAL) "ft" else "m"
     fun height(m: Double, u: UnitSystem): String = "${num(heightValue(m, u), 0)} ${heightLabel(u)}"
 
-    /** Long distances: miles or kilometres. */
-    fun distanceValue(m: Double, u: UnitSystem): Double = if (u == UnitSystem.IMPERIAL) m / METRES_PER_MILE else m / 1000.0
+    /** Long distances: miles or kilometers. */
+    fun distanceValue(m: Double, u: UnitSystem): Double = if (u == UnitSystem.IMPERIAL) m / METERS_PER_MILE else m / 1000.0
     fun distanceLabel(u: UnitSystem): String = if (u == UnitSystem.IMPERIAL) "mi" else "km"
     fun distance(m: Double, u: UnitSystem): String {
         val v = distanceValue(m, u)
         return "${num(v, if (v < 10) 2 else 1)} ${distanceLabel(u)}"
     }
 
-    /** Distance for a single run or lift: shows feet or metres below roughly a quarter mile / half km. */
+    /** Distance for a single run or lift: shows feet or meters below roughly a quarter mile / half km. */
     fun distanceShort(m: Double, u: UnitSystem): String =
         if (u == UnitSystem.IMPERIAL) { if (m < 400) height(m, u) else distance(m, u) } else { if (m < 500) height(m, u) else distance(m, u) }
 

@@ -57,7 +57,7 @@ class GpxTest {
         assertTrue(t.speed[0].isNaN())
         assertEquals(4.5, t.speed[1], 0.001)
         assertEquals(1500L, t.t[1] - t.t[0])
-        assertEquals(3000L, t.t[2] - t.t[0]) // the -07:00 offset is honoured
+        assertEquals(3000L, t.t[2] - t.t[0]) // the -07:00 offset is honored
     }
 
     @Test fun twoTracksComeBackSeparately() {

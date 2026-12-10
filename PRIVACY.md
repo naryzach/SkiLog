@@ -13,7 +13,7 @@ SkiLog is a ski tracker that keeps your data on your phone. It has no accounts, 
 
 SkiLog asks for location only while the app is in use; it does not ask for background location. Recording keeps going with the
 screen off as a foreground service with a visible notification. While the app is open and you are not recording, it may read the
-phone's last known position to show which ski area you are near and to centre the map.
+phone's last known position to show which ski area you are near and to center the map.
 
 ## Where it goes
 
@@ -27,7 +27,7 @@ phone's last known position to show which ski area you are near and to centre th
   draws only your tracks and uses no tiles.
 - **Mountain lookup (optional, on by default, can be turned off in Settings).** If you ski somewhere that is not in the built-in list
   of ski areas, the app can ask the OpenStreetMap Overpass service (overpass-api.de) which ski area covers that spot. It sends only
-  the position rounded to about 100 metres, nothing that identifies you. Like any web request, the server sees your IP address.
+  the position rounded to about 100 meters, nothing that identifies you. Like any web request, the server sees your IP address.
 - **Backups you set up.** If you choose a folder (Google Drive, OneDrive, Dropbox ...) or a WebDAV server (a NAS), the backup file is
   written there, to a place you control, and the NAS password is kept on the phone, encrypted with the Android Keystore. With an
   `http://` address instead of `https://`, the password and files travel unencrypted.

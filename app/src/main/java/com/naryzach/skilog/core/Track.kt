@@ -12,9 +12,9 @@ import kotlin.math.roundToLong
 /**
  * A recorded GPS track in column form. Unknown values are NaN (altitude, speed, accuracy).
  *  - [t] epoch milliseconds, strictly increasing
- *  - [alt] metres above sea level (fused barometer + GPS when the phone has a barometer)
+ *  - [alt] meters above sea level (fused barometer + GPS when the phone has a barometer)
  *  - [speed] ground speed in m/s straight from the GPS chip (Doppler), when available
- *  - [acc] horizontal accuracy in metres
+ *  - [acc] horizontal accuracy in meters
  *
  * Fast laps also record, when the phone can: [bearing] (degrees, direction of travel), [gForce] (the peak total
  * acceleration since the previous fix, in g, so 1.0 is standing still) and [sats] (satellites used for the fix, -1 unknown).
@@ -70,7 +70,7 @@ class Track(
         /**
          * Combines recordings into one strictly increasing track, preserving any fast-lap extras (bearing, G-force,
          * satellites). Where two were recording at the same time, one of them (the one with more speed readings, then more
-         * points) supplies the positions and the other only fills its breaks: two receivers a few metres apart, taken turn
+         * points) supplies the positions and the other only fills its breaks: two receivers a few meters apart, taken turn
          * about, would draw a zigzag and add distance that was never skied.
          */
         fun merge(tracks: List<Track>): Track {

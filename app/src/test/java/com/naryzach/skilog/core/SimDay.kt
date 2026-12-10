@@ -8,7 +8,7 @@ import kotlin.math.sqrt
 
 /**
  * Builds a believable ski day, one fix per second, with GPS-style noise, so the segmenter can be tested without a phone.
- * Positions are metres east/north of a start point; altitude is metres.
+ * Positions are meters east/north of a start point; altitude is meters.
  */
 class SimDay(
     seed: Long = 7,
@@ -42,8 +42,8 @@ class SimDay(
     private fun noise(sd: Double) = rnd.nextGaussian() * sd
 
     private fun emit(speed: Double) {
-        val lat = originLat + (y + noise(positionNoise)) / Geo.METRES_PER_DEGREE_LAT
-        val lon = originLon + (x + noise(positionNoise)) / Geo.metresPerDegreeLon(originLat)
+        val lat = originLat + (y + noise(positionNoise)) / Geo.METERS_PER_DEGREE_LAT
+        val lon = originLon + (x + noise(positionNoise)) / Geo.metersPerDegreeLon(originLat)
         val alt = if (withAltitude) z + noise(altNoise) else Double.NaN
         val spd = if (fixedSpeed != null) fixedSpeed else if (withSpeed) (speed + noise(speedNoise)).coerceAtLeast(0.0) else Double.NaN
         builder.add(t, lat, lon, alt, spd, 5f)
@@ -76,7 +76,7 @@ class SimDay(
         return this
     }
 
-    /** A lift: straight, steady, climbing [rise] metres at [speed] m/s along the ground. */
+    /** A lift: straight, steady, climbing [rise] meters at [speed] m/s along the ground. */
     fun lift(rise: Double, speed: Double = 3.0, pitch: Double = 0.38): SimDay {
         val horizontal = rise / pitch
         val steps = (sqrt(horizontal * horizontal + rise * rise) / speed).toInt().coerceAtLeast(1)
@@ -86,24 +86,24 @@ class SimDay(
         return this
     }
 
-    /** Skiing down [drop] metres with turns, speed varying around [avgSpeed]. */
+    /** Skiing down [drop] meters with turns, speed varying around [avgSpeed]. */
     fun run(drop: Double, avgSpeed: Double = 9.0, slopeDeg: Double = 15.0, weave: Double = 25.0): SimDay {
         val slope = Math.tan(Math.toRadians(slopeDeg))
         val horizontalTotal = drop / slope
-        var travelled = 0.0
+        var traveled = 0.0
         var phase = 0.0
         val h0 = heading + PI // runs head back the way lifts came
         val startX = x
         val startY = y
         val startZ = z
         var speed = 2.0
-        while (travelled < horizontalTotal) {
+        while (traveled < horizontalTotal) {
             // real skiers surge, scrub and stop: their speed varies by a third or more of its average
             val target = avgSpeed * (1.0 + 0.45 * sin(phase / 3.0) + 0.3 * sin(phase / 1.1 + 1.3) + noise(0.12)).coerceAtLeast(0.15)
             speed += (target - speed).coerceIn(-2.5, 2.5)
             val step = speed.coerceAtLeast(1.0)
-            travelled = (travelled + step).coerceAtMost(horizontalTotal)
-            val along = travelled
+            traveled = (traveled + step).coerceAtMost(horizontalTotal)
+            val along = traveled
             val lateral = weave * sin(along / 40.0)
             val px = x
             val py = y

@@ -15,7 +15,7 @@ class ProfileSeries(
 }
 
 object Profiles {
-    /** Averages the track into at most [maxPoints] buckets and applies [convert] (metres to feet, say) to each value. */
+    /** Averages the track into at most [maxPoints] buckets and applies [convert] (meters to feet, say) to each value. */
     private fun bucket(track: Track, maxPoints: Int, value: (Int) -> Double, convert: (Double) -> Double): ProfileSeries {
         val n = track.size
         if (n == 0) return ProfileSeries(LongArray(0), DoubleArray(0))

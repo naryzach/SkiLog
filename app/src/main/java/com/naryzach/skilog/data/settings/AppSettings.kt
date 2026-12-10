@@ -30,7 +30,7 @@ data class AppSettings(
     val sport: Sport = Sport.SKI,
     /** 1..12: the month a new season begins (July by default). */
     val seasonStartMonth: Int = Season.DEFAULT_START_MONTH,
-    /** Season goals; 0 means no goal. The vertical goal is kept in metres. */
+    /** Season goals; 0 means no goal. The vertical goal is kept in meters. */
     val goalVerticalM: Double = 0.0,
     val goalDays: Int = 0,
     val sensitivity: Sensitivity = Sensitivity.NORMAL,

@@ -219,7 +219,7 @@ fun LapDetailScreen(lapId: Long, onBack: () -> Unit, onOpenLap: (Long) -> Unit, 
                             scaleLabel = { m -> if (u == UnitSystem.IMPERIAL) "${Units.num(m / 0.3048, 0)} ft" else "${Units.num(m, 0)} m" },
                         )
                         Text(
-                            if (d.refPath != null) "Coloured by speed. The dashed line is the lap you are comparing with." else "Coloured by speed, slow to fast.",
+                            if (d.refPath != null) "Colored by speed. The dashed line is the lap you are comparing with." else "Colored by speed, slow to fast.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

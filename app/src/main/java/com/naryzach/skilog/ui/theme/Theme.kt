@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.naryzach.skilog.core.SegmentType
 import com.naryzach.skilog.data.settings.ThemeMode
 
-/** Colours that are not part of the Material scheme: what a run, a lift or a climb look like on charts and maps. */
+/** Colors that are not part of the Material scheme: what a run, a lift or a climb look like on charts and maps. */
 data class ExtraColors(
     val run: Color,
     val lift: Color,
@@ -22,7 +22,7 @@ data class ExtraColors(
     val rest: Color,
     val good: Color,
     val warn: Color,
-    /** Slow to fast, for colouring a track by speed. */
+    /** Slow to fast, for coloring a track by speed. */
     val speedRamp: List<Color>,
 )
 

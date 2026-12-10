@@ -73,7 +73,7 @@ fun StatsScreen(onOpenDay: (String) -> Unit, onOpenMountain: (String) -> Unit, o
         Box(Modifier.padding(padding).fillMaxSize()) {
             if (lib == null) return@Box
             if (lib.days.isEmpty()) {
-                EmptyState(Icons.Filled.BarChart, "Nothing to analyse yet", "Once you've recorded or imported a ski day, your seasons, mountains and records show up here.")
+                EmptyState(Icons.Filled.BarChart, "Nothing to analyze yet", "Once you've recorded or imported a ski day, your seasons, mountains and records show up here.")
                 return@Box
             }
             StatsContent(lib, onOpenDay, onOpenMountain, onOpenLaps)

@@ -208,7 +208,7 @@ class DataManager(
         val day = try { Skiz.read(input) } catch (e: SkizException) { throw ImportException(e.message ?: "Couldn't read that Ski Tracks file.") }
         if (!day.isSnowSport) throw ImportException("$label is a ${day.activity.lowercase()} track, not a ski day, so it was skipped.")
         val mountain = mountains.catalog().detect(day.track)
-        // the name the person gave the day is kept in the notes; the title stays the mountain unless none was recognised
+        // the name the person gave the day is kept in the notes; the title stays the mountain unless none was recognized
         val title = if (mountain == null) day.description.ifBlank { day.name } else ""
         val details = SessionRepository.ImportDetails(
             title = title,

@@ -79,7 +79,7 @@ class LapDetector(autoStart: Boolean = true, autoEnd: Boolean = true) {
     private val recent = ArrayList<Pair<Long, Double>>()
     private var lastT = 0L
     private var lastV = 0.0
-    private var travelled = 0.0
+    private var traveled = 0.0
     private var slowSince = 0L
 
     /** Altitudes of the last few seconds, to smooth out sensor noise. */
@@ -127,7 +127,7 @@ class LapDetector(autoStart: Boolean = true, autoEnd: Boolean = true) {
         startedAt = now
         lastT = now
         lastV = 0.0
-        travelled = 0.0
+        traveled = 0.0
         slowSince = 0L
     }
 
@@ -148,7 +148,7 @@ class LapDetector(autoStart: Boolean = true, autoEnd: Boolean = true) {
     }
 
     /**
-     * Feed every fix; returns an event when something happens. [speed] is in metres per second and [altitude] in metres
+     * Feed every fix; returns an event when something happens. [speed] is in meters per second and [altitude] in meters
      * (NaN when the phone has none, in which case movement alone starts the lap).
      */
     fun onSample(t: Long, speed: Double, activity: Activity = Activity.MOVING, altitude: Double = Double.NaN): Event? = when (phase) {
@@ -211,7 +211,7 @@ class LapDetector(autoStart: Boolean = true, autoEnd: Boolean = true) {
         startNow(start)
         lastT = t
         lastV = v
-        travelled = distance
+        traveled = distance
         recent.clear()
         return Event.Started(start)
     }
@@ -319,7 +319,7 @@ class LapDetector(autoStart: Boolean = true, autoEnd: Boolean = true) {
 
     private fun active(t: Long, v: Double): Event? {
         val dt = (t - lastT).coerceIn(0L, 5_000L)
-        travelled += v * dt / 1000.0
+        traveled += v * dt / 1000.0
         val prevT = lastT
         val prevV = lastV
         lastT = t
@@ -331,7 +331,7 @@ class LapDetector(autoStart: Boolean = true, autoEnd: Boolean = true) {
                 // when did it cross "stopped"? somewhere between the last fast sample and this one
                 slowSince = if (prevV > v && prevV >= STOP_SPEED && prevT > 0) prevT + ((prevV - STOP_SPEED) / (prevV - v) * (t - prevT)).toLong() else t
             }
-            if (t - slowSince >= STOP_FOR_MS && slowSince - startedAt >= MIN_LAP_MS && travelled >= MIN_DISTANCE_M) {
+            if (t - slowSince >= STOP_FOR_MS && slowSince - startedAt >= MIN_LAP_MS && traveled >= MIN_DISTANCE_M) {
                 phase = Phase.IDLE
                 return Event.Ended(slowSince, "you stopped")
             }
@@ -370,7 +370,7 @@ class LapDetector(autoStart: Boolean = true, autoEnd: Boolean = true) {
 
         /**
          * Whether the track has really been going up lately, as it does on a lift: the same test used while armed, for the
-         * moment of arming. A high bar, because altitude from GPS alone wanders by metres. True when there is too little to say.
+         * moment of arming. A high bar, because altitude from GPS alone wanders by meters. True when there is too little to say.
          */
         fun isClimbing(track: Track, last: Int = track.size - 1): Boolean {
             if (last < 0) return true

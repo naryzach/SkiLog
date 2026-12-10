@@ -6,7 +6,7 @@ import kotlin.math.pow
 
 /**
  * Phone GPS altitude wanders by 10 m or more, which is enough to confuse a 20 m run, but a barometer is steady to
- * a few tenths of a metre. This follows the barometer for every change in height and lets GPS slowly pull the whole
+ * a few tenths of a meter. This follows the barometer for every change in height and lets GPS slowly pull the whole
  * curve to the right absolute altitude (and absorb weather drift in air pressure). Without a barometer it simply
  * passes the GPS altitude through, and the segmenter does the smoothing.
  */
@@ -27,9 +27,9 @@ class AltitudeFuser {
 
     /**
      * @param pressureHpa the latest barometer reading, or NaN when there is none (or it is stale)
-     * @param gpsAlt altitude from the GPS in metres above sea level, NaN when unknown
+     * @param gpsAlt altitude from the GPS in meters above sea level, NaN when unknown
      * @param gpsVerticalAccuracy the GPS's own estimate of its altitude error, NaN when unknown
-     * @return altitude in metres, NaN when nothing is known yet
+     * @return altitude in meters, NaN when nothing is known yet
      */
     fun fuse(timeMs: Long, pressureHpa: Float, gpsAlt: Double, gpsVerticalAccuracy: Float): Double {
         lastSeen = timeMs

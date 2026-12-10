@@ -122,8 +122,8 @@ fun MapScreen(
         }
         if (found != null && found.key != mountain?.key) {
             mountain = found
-            val dLat = found.radiusM / Geo.METRES_PER_DEGREE_LAT
-            val dLon = found.radiusM / Geo.metresPerDegreeLon(found.lat).coerceAtLeast(1000.0)
+            val dLat = found.radiusM / Geo.METERS_PER_DEGREE_LAT
+            val dLon = found.radiusM / Geo.metersPerDegreeLon(found.lat).coerceAtLeast(1000.0)
             bounds = c.terrain.overviewBounds(found.lat - dLat, found.lat + dLat, found.lon - dLon, found.lon + dLon)
             isCached = c.terrain.isMountainFullyCached(found.key)
         }
@@ -314,8 +314,8 @@ fun MapScreen(
                 if (picked != null) {
                     userPickedMountain = true
                     mountain = picked
-                    val dLat = picked.radiusM / Geo.METRES_PER_DEGREE_LAT
-                    val dLon = picked.radiusM / Geo.metresPerDegreeLon(picked.lat).coerceAtLeast(1000.0)
+                    val dLat = picked.radiusM / Geo.METERS_PER_DEGREE_LAT
+                    val dLon = picked.radiusM / Geo.metersPerDegreeLon(picked.lat).coerceAtLeast(1000.0)
                     bounds = c.terrain.overviewBounds(picked.lat - dLat, picked.lat + dLat, picked.lon - dLon, picked.lon + dLon)
                     isCached = c.terrain.isMountainFullyCached(picked.key)
                 }

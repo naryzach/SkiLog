@@ -108,7 +108,7 @@ class SkizTest {
         assertNull(Skiz.read(ByteArrayInputStream(skiz(day, """tz="Pacific""""))).zone)
     }
 
-    @Test fun recognisesTheArchiveLayout() {
+    @Test fun recognizesTheArchiveLayout() {
         assertTrue(Skiz.looksLikeSkiz(listOf("Track.xml", "Nodes.csv", "Segment.csv", "Photos.csv")))
         assertTrue(Skiz.looksLikeSkiz(listOf("folder/track.xml", "folder/nodes.csv")))
         assertFalse(Skiz.looksLikeSkiz(listOf("manifest.json", "data.json")))

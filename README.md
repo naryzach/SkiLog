@@ -25,13 +25,13 @@ are at. Everything stays on the phone unless you back it up.
   whole mountain, so the map works without signal. Tiles load in the background and a coarser tile stands in until the sharp one arrives.
 - **Knows the mountain**: a built-in list of ~1,550 ski areas (Wikidata, public domain), an optional online lookup in
   OpenStreetMap for places that aren't listed, and "add a mountain here" for the rest.
-- **Analytics** for a day (map coloured by speed, altitude / speed profile with runs and lifts shaded, every run and lift), a
+- **Analytics** for a day (map colored by speed, altitude / speed profile with runs and lifts shaded, every run and lift), a
   season, a mountain (heat map of everywhere you skied) and all time. Records, fastest runs, season comparison, goals.
 - **Fast laps**: tap *Fast lap* (on the Ski screen or in the notification), then ski. Timing counts from when you set off and ends when
   you stop (or start and end it by hand; both are options, and *Auto* beside the button switches automatic starting off). With no
   sign of a lift, the clock starts as soon as you pass about 9 km/h (6 mph), and the lap is thrown away if you then climb instead of
   going down (a chair pulling away). After a lift ride, or armed at the bottom of a run, it waits until you have dropped a few
-  metres, still counting from your push-off. The armed card and the notification say which of these it is waiting for. While a lap is armed or running SkiLog asks the GPS for its fastest rate
+  meters, still counting from your push-off. The armed card and the notification say which of these it is waiting for. While a lap is armed or running SkiLog asks the GPS for its fastest rate
   (every 100 ms; the screen shows the rate your phone really delivers), reads the motion sensor for G-force, and records
   heading and satellite count with every fix. The phone buzzes when it is ready, when timing starts and when it ends, so it
   can stay in a pocket. Each lap gets its time to the hundredth, splits at 25 / 50 / 75 % of the vertical, top and average speed,
@@ -51,14 +51,14 @@ are at. Everything stays on the phone unless you back it up.
 ## How runs and lifts are told apart
 
 `core/Segmenter.kt` is a pure function of the GPS track, so the live notification, a saved day, an imported GPX file and
-"re-analyse" all give the same answer:
+"re-analyze" all give the same answer:
 
 1. clean the track (drop poor-accuracy fixes and teleports; ignore a GPS speed that contradicts the positions);
 2. smooth altitude and speed, find "standing still" with a median so a stray spike can't look like skiing;
 3. cut the altitude curve into rising and falling legs wherever it reverses by more than a threshold (a lift is a rising leg,
    a run a falling one), trim standing-still stretches off the ends, split a falling leg where somebody stopped for a long time
    (lunch), and judge each leg on vertical, duration and speed;
-4. a gondola ridden back down is recognised by being steady (much less variable than skiing) and nearly straight; it shows as
+4. a gondola ridden back down is recognized by being steady (much less variable than skiing) and nearly straight; it shows as
    "Lift (ride down)" and adds nothing to your vertical.
 
 Checked against two real Ski Tracks days at Heavenly (their own run lists to compare with): the runs and lifts line up almost

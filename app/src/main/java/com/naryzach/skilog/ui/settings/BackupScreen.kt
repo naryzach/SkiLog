@@ -232,7 +232,7 @@ fun BackupScreen(onBack: () -> Unit) {
             title = { Text("Trust this server?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("The server's certificate isn't signed by a trusted authority - normal for a home NAS. If you recognise the fingerprint below (compare it with your NAS's certificate settings), you can trust exactly this certificate.")
+                    Text("The server's certificate isn't signed by a trusted authority - normal for a home NAS. If you recognize the fingerprint below (compare it with your NAS's certificate settings), you can trust exactly this certificate.")
                     Text(fingerprint, style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
                 }
             },

@@ -214,7 +214,7 @@ class SessionRepository(private val db: AppDatabase) {
 
     companion object {
         /**
-         * Re-applies "that was actually a lift" corrections to a freshly analysed day: each goes to the segment it shares most
+         * Re-applies "that was actually a lift" corrections to a freshly analyzed day: each goes to the segment it shares most
          * time with, provided that overlap is at least half of both.
          */
         internal fun carryOverEdits(track: Track, fresh: List<Segment>, edits: List<SegmentEntity>, cfg: SegmenterConfig): CarriedEdits {
