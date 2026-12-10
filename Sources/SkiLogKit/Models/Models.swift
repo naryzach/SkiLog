@@ -7,7 +7,7 @@ public enum UnitSystem: String, Codable, CaseIterable, Sendable {
     public var blurb: String {
         switch self {
         case .imperial: return "mph, feet, miles"
-        case .metric: return "km/h, metres, kilometres"
+        case .metric: return "km/h, meters, kilometers"
         }
     }
 
@@ -18,8 +18,8 @@ public enum UnitSystem: String, Codable, CaseIterable, Sendable {
 }
 
 public enum Units {
-    public static let metresPerFoot: Double = 0.3048
-    public static let metresPerMile: Double = 1609.344
+    public static let metersPerFoot: Double = 0.3048
+    public static let metersPerMile: Double = 1609.344
     public static let mpsToMph: Double = 2.2369363
     public static let mpsToKmh: Double = 3.6
 
@@ -37,7 +37,7 @@ public enum Units {
     }
 
     public static func heightValue(m: Double, system: UnitSystem) -> Double {
-        system == .imperial ? m / metresPerFoot : m
+        system == .imperial ? m / metersPerFoot : m
     }
 
     public static func heightLabel(system: UnitSystem) -> String {
@@ -54,7 +54,7 @@ public enum Units {
     }
 
     public static func distanceValue(m: Double, system: UnitSystem) -> Double {
-        system == .imperial ? m / metresPerMile : m / 1000.0
+        system == .imperial ? m / metersPerMile : m / 1000.0
     }
 
     public static func distanceLabel(system: UnitSystem) -> String {
@@ -301,7 +301,7 @@ public struct SkiSession: Codable, Identifiable, Equatable, Sendable {
 
 public enum Geo {
     public static func distance(lat1: Double, lon1: Double, lat2: Double, lon2: Double) -> Double {
-        let r = 6_371_000.0 // Earth radius in metres
+        let r = 6_371_000.0 // Earth radius in meters
         let phi1 = lat1 * .pi / 180.0
         let phi2 = lat2 * .pi / 180.0
         let deltaPhi = (lat2 - lat1) * .pi / 180.0
