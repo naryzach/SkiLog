@@ -43,6 +43,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -149,14 +151,24 @@ fun StatTile(
     AppCard(modifier, onClick, shape = RoundedCornerShape(if (compact) 14.dp else 16.dp), content = content)
 }
 
-/** Tiles in rows of [perRow]; a short last row is padded so tiles keep one size. */
+/**
+ * Tiles in rows of [perRow], all the same width and all the same height: the height of the tallest tile (the one with a second line
+ * of text), so a tile never ends shorter than its neighbour. A short last row keeps the same tile size.
+ */
 @Composable
 fun StatGrid(tiles: List<@Composable (Modifier) -> Unit>, modifier: Modifier = Modifier, perRow: Int = 2, spacing: Dp = 10.dp) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(spacing)) {
-        tiles.chunked(perRow).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(spacing), modifier = Modifier.fillMaxWidth()) {
-                row.forEach { tile -> tile(Modifier.weight(1f)) }
-                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+    Layout(content = { tiles.forEach { tile -> tile(Modifier) } }, modifier = modifier.fillMaxWidth()) { measurables, constraints ->
+        val gap = spacing.roundToPx()
+        val columns = perRow.coerceAtLeast(1)
+        val cellWidth = ((constraints.maxWidth - gap * (columns - 1)) / columns).coerceAtLeast(0)
+        // the tallest tile at this width sets the height of every tile
+        val cellHeight = measurables.maxOfOrNull { it.minIntrinsicHeight(cellWidth) } ?: 0
+        val placeables = measurables.map { it.measure(Constraints.fixed(cellWidth, cellHeight)) }
+        val rows = (placeables.size + columns - 1) / columns
+        val height = if (rows == 0) 0 else rows * cellHeight + (rows - 1) * gap
+        layout(constraints.maxWidth, height) {
+            placeables.forEachIndexed { i, placeable ->
+                placeable.placeRelative((i % columns) * (cellWidth + gap), (i / columns) * (cellHeight + gap))
             }
         }
     }
