@@ -27,6 +27,7 @@ import com.naryzach.skilog.data.repo.MountainRepository
 import com.naryzach.skilog.data.repo.SessionRepository
 import com.naryzach.skilog.data.settings.AppSettings
 import com.naryzach.skilog.data.settings.Sport
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -581,8 +582,10 @@ class TrackingEngine(
         val appSettings = settingsSource()
         val allowOnline = appSettings.onlineMountainLookup
         val a = Segmenter.analyze(track, SegmenterConfig.forSensitivity(appSettings.sensitivity))
-        // nothing worth keeping: no runs, no lifts and only a few minutes (an accidental tap on Start)
-        if (a.stats.runCount == 0 && a.stats.liftCount == 0 && track.endTime - track.startTime < 10 * 60_000L) { sessions.delete(s.id); return FinishResult.Discarded }
+        // nothing worth keeping: no runs, no lifts, no photos and only a few minutes (an accidental tap on Start)
+        if (a.stats.runCount == 0 && a.stats.liftCount == 0 && track.endTime - track.startTime < 10 * 60_000L && sessions.photosOf(s.id).isEmpty()) {
+            sessions.delete(s.id); return FinishResult.Discarded
+        }
         var mountain: Mountain? = null
         var base = s
         if (!s.mountainManual) {
@@ -648,6 +651,13 @@ class TrackingEngine(
     }
 
     private fun publish(s: LiveState) { _state.value = s }
+
+    /** Immutable snapshot of every GPS point recorded so far in the active day (including recent unflushed fixes). */
+    suspend fun snapshotTrack(): Track {
+        val deferred = CompletableDeferred<Track>()
+        if (!handler.post { deferred.complete(builder.build()) }) return Track.EMPTY
+        return deferred.await()
+    }
 
     fun shutdown() { thread.quitSafely() }
 

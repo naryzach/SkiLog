@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -38,12 +39,15 @@ import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsNotFixed
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Snowboarding
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,6 +59,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -65,6 +71,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,8 +91,10 @@ import com.naryzach.skilog.core.Analytics
 import com.naryzach.skilog.core.Mountain
 import com.naryzach.skilog.core.Segment
 import com.naryzach.skilog.core.SegmentType
+import com.naryzach.skilog.core.Track
 import com.naryzach.skilog.core.Units
 import com.naryzach.skilog.data.Library
+import com.naryzach.skilog.data.db.PhotoEntity
 import com.naryzach.skilog.data.settings.AppSettings
 import com.naryzach.skilog.data.settings.Sport
 import com.naryzach.skilog.tracking.LapPhase
@@ -97,17 +106,23 @@ import com.naryzach.skilog.ui.components.AppCard
 import com.naryzach.skilog.ui.components.ConfirmDialog
 import com.naryzach.skilog.ui.components.FitText
 import com.naryzach.skilog.ui.components.Fmt
+import com.naryzach.skilog.ui.components.PhotoStrip
+import com.naryzach.skilog.ui.components.PhotoViewerDialog
 import com.naryzach.skilog.ui.components.Pill
 import com.naryzach.skilog.ui.components.SectionTitle
+import com.naryzach.skilog.ui.components.SegmentDetailSheet
 import com.naryzach.skilog.ui.components.StatGrid
 import com.naryzach.skilog.ui.components.StatTile
 import com.naryzach.skilog.ui.components.container
+import com.naryzach.skilog.ui.components.rememberPhotoCapture
 import com.naryzach.skilog.ui.days.DayRow
 import com.naryzach.skilog.ui.laps.LapPanel
 import com.naryzach.skilog.ui.laps.LapRow
 import com.naryzach.skilog.ui.theme.extra
 import com.naryzach.skilog.ui.theme.forType
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -124,8 +139,11 @@ fun HomeScreen(
     val library by c.library.collectAsStateWithLifecycle()
     val settings = library?.settings ?: AppSettings()
     val context = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("SkiLog", fontWeight = FontWeight.Bold) },
@@ -141,7 +159,7 @@ fun HomeScreen(
         Box(Modifier.padding(padding).fillMaxSize()) {
             when {
                 live.status == TrackStatus.INTERRUPTED -> InterruptedView(live, settings)
-                live.isActive || live.status == TrackStatus.FINISHING -> LiveView(live, settings, library, onOpenLap)
+                live.isActive || live.status == TrackStatus.FINISHING -> LiveView(live, settings, library, onOpenLap, onMessage = { scope.launch { snackbar.showSnackbar(it) } })
                 else -> IdleView(library, settings, onOpenDay, onOpenDays)
             }
         }
@@ -335,13 +353,20 @@ private fun LiveView(
     settings: AppSettings,
     library: Library?,
     onOpenLap: (Long) -> Unit,
+    onMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val c = container()
     val u = settings.units
     val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(1000) } }
     var confirmStop by remember { mutableStateOf(false) }
     var showRunStats by remember { mutableStateOf(false) }
     var sheetShowLifts by remember { mutableStateOf(false) }
+    // the run or lift whose map and details are open, named by what it is and when it began
+    var openSegment by remember { mutableStateOf<Pair<SegmentType, Long>?>(null) }
+    var viewingPhoto by remember { mutableStateOf<Long?>(null) }
+    val photos by remember(live.sessionId) { live.sessionId?.let { c.sessions.observePhotos(it) } ?: flowOf(emptyList()) }.collectAsStateWithLifecycle(emptyList())
+    val takePhoto = rememberPhotoCapture(live.sessionId, onMessage)
     val st = live.stats
     val finishing = live.status == TrackStatus.FINISHING
     val paused = live.status == TrackStatus.PAUSED
@@ -493,18 +518,29 @@ private fun LiveView(
         // ---- controls ------------------------------------------------------------------------------------------
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
+                onClick = takePhoto,
+                // there has to be a place to pin the picture to
+                enabled = !finishing && !waiting && live.sessionId != null,
+                modifier = Modifier.width(52.dp).height(48.dp), shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(0.dp),
+            ) {
+                BadgedBox(badge = { if (photos.isNotEmpty()) Badge { Text("${photos.size}") } }) { Icon(Icons.Filled.PhotoCamera, "Take a photo") }
+            }
+            OutlinedButton(
                 onClick = { if (paused) TrackingController.resume(context) else TrackingController.pause(context) },
                 enabled = !finishing, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(14.dp),
+                // snug, so "Resume" still fits next to the camera button on a small screen with a large font
+                contentPadding = PaddingValues(horizontal = 10.dp),
             ) {
                 Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, null)
-                Text(if (paused) "Resume" else "Pause", Modifier.padding(start = 6.dp))
+                Text(if (paused) "Resume" else "Pause", Modifier.padding(start = 4.dp), maxLines = 1)
             }
             Button(
                 onClick = { confirmStop = true }, enabled = !finishing, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
             ) {
                 Icon(Icons.Filled.Stop, null)
-                Text("Stop", Modifier.padding(start = 6.dp))
+                Text("Stop", Modifier.padding(start = 4.dp), maxLines = 1)
             }
         }
     }
@@ -514,12 +550,35 @@ private fun LiveView(
             live = live,
             settings = settings,
             library = library,
+            photos = photos,
             showLifts = sheetShowLifts,
             onShowLiftsChange = { sheetShowLifts = it },
             onOpenLap = { showRunStats = false; onOpenLap(it) },
+            onOpenSegment = { openSegment = it.type to it.startTime },
+            onOpenPhoto = { viewingPhoto = it.id },
             onDismiss = { showRunStats = false },
         )
     }
+
+    // the map and details of one run or lift of today, drawn from the points recorded so far
+    val shown = openSegment?.let { (type, startTime) -> live.segments.firstOrNull { it.type == type && it.startTime == startTime } }
+    if (shown != null) {
+        val track by produceState<Track?>(null, shown.endTime) { value = c.tracking.snapshotTrack().takeUnless { it.isEmpty } }
+        SegmentDetailSheet(
+            segment = shown,
+            number = live.segments.count { it.type == shown.type && it.startTime <= shown.startTime },
+            track = track, photos = photos, u = u,
+            onPhotoClick = { viewingPhoto = it.id },
+            onDismiss = { openSegment = null },
+        )
+    }
+    val viewing = viewingPhoto?.let { id -> photos.firstOrNull { it.id == id } }
+    if (viewing != null) PhotoViewerDialog(
+        photo = viewing, u = u,
+        onUpdateCaption = { text -> c.appScope.launch { c.sessions.updatePhotoCaption(viewing.id, text) } },
+        onRemove = { c.appScope.launch { c.sessions.deletePhoto(viewing.id) } },
+        onDismiss = { viewingPhoto = null },
+    )
 
     if (confirmStop) ConfirmDialog(
         "Finish this day?", "SkiLog will work out your runs and lifts and save the day. This can't be resumed afterward.",
@@ -533,9 +592,12 @@ private fun LiveRunsSheet(
     live: LiveState,
     settings: AppSettings,
     library: Library?,
+    photos: List<PhotoEntity>,
     showLifts: Boolean,
     onShowLiftsChange: (Boolean) -> Unit,
     onOpenLap: (Long) -> Unit,
+    onOpenSegment: (Segment) -> Unit,
+    onOpenPhoto: (PhotoEntity) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val u = settings.units
@@ -597,6 +659,14 @@ private fun LiveRunsSheet(
                 }
             }
 
+            if (photos.isNotEmpty()) {
+                Text("Photos · ${photos.size}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                PhotoStrip(photos, onClick = onOpenPhoto)
+            }
+            if (visible.isNotEmpty()) {
+                Text("Tap a run or lift to see it on the map.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
             if (visible.isEmpty() && sessionLaps.isEmpty()) {
                 AppCard(shape = RoundedCornerShape(14.dp)) {
                     Text(
@@ -614,7 +684,7 @@ private fun LiveRunsSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(visible, key = { (seg, n) -> "${seg.type}-$n-${seg.startTime}" }) { (seg, n) ->
-                        LiveSegmentRow(seg, n, u)
+                        LiveSegmentRow(seg, n, u, onClick = { onOpenSegment(seg) })
                     }
                     if (sessionLaps.isNotEmpty()) {
                         item(key = "laps-header") { SectionTitle("Fast laps today") }
@@ -638,10 +708,10 @@ private fun LiveRunsSheet(
 }
 
 @Composable
-private fun LiveSegmentRow(seg: Segment, number: Int, u: com.naryzach.skilog.core.UnitSystem) {
+private fun LiveSegmentRow(seg: Segment, number: Int, u: com.naryzach.skilog.core.UnitSystem, onClick: () -> Unit) {
     val color = MaterialTheme.extra.forType(seg.type)
     val rideDown = seg.type == SegmentType.LIFT && seg.endAlt < seg.startAlt - 20
-    AppCard(shape = RoundedCornerShape(14.dp)) {
+    AppCard(onClick = onClick, shape = RoundedCornerShape(14.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,

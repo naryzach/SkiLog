@@ -10,6 +10,7 @@ import com.naryzach.skilog.core.TerrainBounds
 import com.naryzach.skilog.core.TerrainStyle
 import com.naryzach.skilog.core.Track
 import com.naryzach.skilog.data.db.LapEntity
+import com.naryzach.skilog.data.db.PhotoEntity
 import com.naryzach.skilog.data.db.SegmentEntity
 import com.naryzach.skilog.data.db.SessionEntity
 import com.naryzach.skilog.data.repo.SessionRepository.MergeResult
@@ -27,6 +28,13 @@ class DayViewModel(private val c: AppContainer, val id: String) : ViewModel() {
     val settings: StateFlow<AppSettings> = c.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
     val laps: StateFlow<List<LapEntity>> = c.sessions.laps.map { all -> all.filter { it.sessionId == id }.sortedBy { it.startTime } }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val photos: StateFlow<List<PhotoEntity>> = c.sessions.observePhotos(id).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun setPhotoCaption(photoId: Long, caption: String) = viewModelScope.launch { c.sessions.updatePhotoCaption(photoId, caption) }
+
+    /** Takes the pin off the map. The picture itself stays in the Photos app. */
+    fun removePhoto(photoId: Long) = viewModelScope.launch { c.sessions.deletePhoto(photoId) }
 
     /** Null until the GPS points are read from the database. */
     val track = MutableStateFlow<Track?>(null)

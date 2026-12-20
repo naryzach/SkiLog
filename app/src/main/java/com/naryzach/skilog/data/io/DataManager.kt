@@ -13,6 +13,7 @@ import com.naryzach.skilog.core.UnitSystem
 import com.naryzach.skilog.core.Units
 import com.naryzach.skilog.data.db.AppDatabase
 import com.naryzach.skilog.data.db.LapEntity
+import com.naryzach.skilog.data.db.PhotoEntity
 import com.naryzach.skilog.data.db.SegmentEntity
 import com.naryzach.skilog.data.db.SessionEntity
 import com.naryzach.skilog.data.db.TrackBlobEntity
@@ -64,6 +65,7 @@ internal data class BackupData(
     val segments: List<SegmentEntity> = emptyList(),
     val mountains: List<UserMountainEntity> = emptyList(),
     val laps: List<LapEntity> = emptyList(),
+    val photos: List<PhotoEntity> = emptyList(),
     val settings: Map<String, String> = emptyMap(),
 )
 
@@ -89,6 +91,7 @@ class DataManager(
             segments = db.segmentDao().all().filter { it.sessionId in ids }.map { it.copy(id = 0) },
             mountains = db.mountainDao().all(),
             laps = db.lapDao().all().filter { it.sessionId in ids }.map { it.copy(id = 0) },
+            photos = db.photoDao().all().filter { it.sessionId in ids }.map { it.copy(id = 0) },
             settings = settings.snapshot(),
         )
         ZipOutputStream(out.buffered()).use { zip ->
@@ -133,6 +136,7 @@ class DataManager(
                 val existing = db.sessionDao().ids().toSet()
                 val segmentsBySession = data.segments.groupBy { it.sessionId }
                 val lapsBySession = data.laps.groupBy { it.sessionId }
+                val photosBySession = data.photos.groupBy { it.sessionId }
                 for (s in data.sessions) {
                     if (s.id in existing) { skipped++; continue }
                     val entry = zip.getEntry("tracks/${s.id}.skt")
@@ -142,6 +146,7 @@ class DataManager(
                     db.trackDao().putBlob(TrackBlobEntity(s.id, bytes))
                     db.segmentDao().insertAll(segmentsBySession[s.id].orEmpty().map { it.copy(id = 0) })
                     db.lapDao().insertAll(lapsBySession[s.id].orEmpty().map { it.copy(id = 0) })
+                    db.photoDao().insertAll(photosBySession[s.id].orEmpty().map { it.copy(id = 0) })
                     added++
                 }
                 for (m in data.mountains) db.mountainDao().upsert(m)

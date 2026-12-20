@@ -27,6 +27,14 @@ are at. Everything stays on the phone unless you back it up.
   OpenStreetMap for places that aren't listed, and "add a mountain here" for the rest.
 - **Analytics** for a day (map colored by speed, altitude / speed profile with runs and lifts shaded, every run and lift), a
   season, a mountain (heat map of everywhere you skied) and all time. Records, fastest runs, season comparison, goals.
+- **Any run or lift up close**: tap it in a day's list or on the day's map (or in *Today's runs* while recording) for its own map,
+  speed or altitude profile, and numbers: vertical, distance, time, top and average speed, pitch, start and end altitude.
+  Drag a finger along the profile (the day's, or a run's) and a dot on the map shows where you were at that moment.
+- **Photos on the map**: the camera button (on the live screen and the full-screen map) opens your phone's camera app; the picture is
+  saved in the phone's own library (album *SkiLog* in Photos or any gallery) and pinned on the map where you were when you pressed the
+  shutter. SkiLog stores only a link, a time and a position (a few hundred bytes a picture), never the picture, so the app and its backups
+  stay small and the pictures are as much yours as any other. Pins show on the day's map, in the day's photo strip and on the run or
+  lift they were taken on; tap one to see it, add a caption, open it in Photos, or take the pin off. Deleting a day leaves its pictures.
 - **Fast laps**: tap *Fast lap* (on the Ski screen or in the notification), then ski. Timing counts from when you set off and ends when
   you stop (or start and end it by hand; both are options, and *Auto* beside the button switches automatic starting off). With no
   sign of a lift, the clock starts as soon as you pass about 9 km/h (6 mph), and the lap is thrown away if you then climb instead of
@@ -76,12 +84,16 @@ gradlew.bat :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:bund
 
 - Package / application id `com.naryzach.skilog`; the debug build is `com.naryzach.skilog.debug` and installs next to the release one.
   Android 8+ (minSdk 26), built for Android 16 (target and compile SDK 36), AGP 9.4, Kotlin 2.2. Use JDK 21 (set `JAVA_HOME` if it is not the default); on Linux or macOS run `sh ./gradlew` instead of `gradlew.bat`.
+- **Photos** (`data/media/`): `PhotoStore` makes the entry in `Pictures/SkiLog` for the camera to write into (MediaStore on Android 10+, so
+  no storage permission; on Android 8 and 9 the app's own picture folder, told to the gallery afterwards), reads the picture's time, and makes
+  thumbnails on demand (in memory only). `PhotoGeo` is the pure part: when the shutter was pressed and where the recorded track was
+  then. `PhotoPinner` saves the pin. A pin is a row in the `photos` table (database version 3).
 - **Merging recordings**: two or more recordings of the same ski day can be combined (from the Days list or inside a day). Where
   they overlap in time only one of them supplies the GPS points, hand corrections are kept, and the merge can be undone from the
   message that follows it.
 - The release build is shrunk with R8 and signed only when a key is configured (`keystore.properties`, see `RELEASING.md`, which also
   lists the Google Play steps). `PRIVACY.md` is the privacy policy. `SkiLog-debug.apk` in the project folder is a copy of the last debug build.
-- 179 unit tests: the segmenter (including 180 random simulated days and an accuracy check against a noise-free copy of the same
+- 193 unit tests: the segmenter (including 180 random simulated days and an accuracy check against a noise-free copy of the same
   day), the track codec, GPX, mountain matching against the real bundled list, analytics, units, altitude fusion, the
   notification wording (including the fast-lap states), auto-stop, the OpenStreetMap lookup, pinned self-signed HTTPS (against a
   local test server), and the fast-lap pieces (timing
@@ -95,7 +107,7 @@ Source folders under `app/src/main/java/com/naryzach/skilog/`:
 ```
 core/       pure Kotlin: Segmenter, Lap (lap measuring, courses), Track + codec, Gpx, Mountains, Analytics, Units, Seasons
 data/       Room database (sessions, segments, laps, compressed track blobs, live points), repositories, settings,
-            backup (folder + WebDAV), import / export, OpenStreetMap lookup
+            backup (folder + WebDAV), import / export, OpenStreetMap lookup, photo pins (data/media)
 tracking/   TrackingEngine (owns the day being recorded), TrackingService (foreground service + notification),
             AltitudeFuser, AutoStopPolicy, LapDetector (when a fast lap starts and ends)
 ui/         Compose screens: home / live, days, day detail, stats, fast laps, mountains, settings

@@ -15,8 +15,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LivePointEntity::class,
         UserMountainEntity::class,
         LapEntity::class,
+        PhotoEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -25,6 +26,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun trackDao(): TrackDao
     abstract fun mountainDao(): MountainDao
     abstract fun lapDao(): LapDao
+    abstract fun photoDao(): PhotoDao
 
     companion object {
         const val FILE_NAME = "skilog.db"
@@ -61,7 +63,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** 3: geotagged photo pins (MediaStore URIs + coordinates; no image data in the database). */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `photos` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sessionId` TEXT NOT NULL, " +
+                        "`uri` TEXT NOT NULL, `takenAt` INTEGER NOT NULL, `lat` REAL NOT NULL, `lon` REAL NOT NULL, `alt` REAL, `caption` TEXT NOT NULL, " +
+                        "FOREIGN KEY(`sessionId`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_photos_sessionId` ON `photos` (`sessionId`)")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, FILE_NAME).addMigrations(MIGRATION_1_2).build()
+            Room.databaseBuilder(context, AppDatabase::class.java, FILE_NAME).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
     }
 }

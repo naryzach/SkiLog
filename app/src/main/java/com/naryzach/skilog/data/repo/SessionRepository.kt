@@ -13,6 +13,7 @@ import com.naryzach.skilog.core.TrackCodec
 import com.naryzach.skilog.data.db.AppDatabase
 import com.naryzach.skilog.data.db.LapEntity
 import com.naryzach.skilog.data.db.LivePointEntity
+import com.naryzach.skilog.data.db.PhotoEntity
 import com.naryzach.skilog.data.db.SegmentEntity
 import com.naryzach.skilog.data.db.SessionEntity
 import com.naryzach.skilog.data.db.TrackBlobEntity
@@ -45,6 +46,14 @@ class SessionRepository(private val db: AppDatabase) {
     suspend fun lapCount(sessionId: String): Int = db.lapDao().countFor(sessionId)
     suspend fun renameLap(id: Long, name: String) = db.lapDao().rename(id, name.trim())
     suspend fun deleteLap(id: Long) = db.lapDao().delete(id)
+
+    // ---- photos --------------------------------------------------------------------------------
+
+    fun observePhotos(sessionId: String): Flow<List<PhotoEntity>> = db.photoDao().observeFor(sessionId)
+    suspend fun photosOf(sessionId: String): List<PhotoEntity> = db.photoDao().listFor(sessionId)
+    suspend fun addPhoto(photo: PhotoEntity): Long = db.photoDao().insert(photo)
+    suspend fun updatePhotoCaption(id: Long, caption: String) = db.photoDao().updateCaption(id, caption.trim())
+    suspend fun deletePhoto(id: Long) = db.photoDao().delete(id)
 
     // ---- recording -----------------------------------------------------------------------------
 
@@ -145,6 +154,7 @@ class SessionRepository(private val db: AppDatabase) {
         val segments: List<SegmentEntity>,
         val blobs: List<TrackBlobEntity>,
         val laps: List<LapEntity>,
+        val photos: List<PhotoEntity> = emptyList(),
     )
 
     sealed interface MergeResult {
@@ -177,6 +187,7 @@ class SessionRepository(private val db: AppDatabase) {
             segments = allSessions.flatMap { segments.listFor(it.id) },
             blobs = allSessions.mapNotNull { s -> tracks.blob(s.id)?.let { TrackBlobEntity(s.id, it) } },
             laps = allSessions.flatMap { db.lapDao().listFor(it.id) },
+            photos = allSessions.flatMap { db.photoDao().listFor(it.id) },
         )
 
         val (mergedTrack, analysis, blob) = withContext(Dispatchers.Default) {
@@ -189,6 +200,7 @@ class SessionRepository(private val db: AppDatabase) {
         val mergedSession = mergeSessionMetadata(keep, allSessions, mergedTrack, analysis.copy(segments = finalSegments, stats = stats))
         db.withTransaction {
             undo.laps.sortedBy { it.startTime }.forEachIndexed { idx, lap -> db.lapDao().moveToSession(lap.id, keepId, idx) }
+            for (photo in undo.photos) db.photoDao().moveToSession(photo.id, keepId)
             sessions.update(mergedSession)
             tracks.putBlob(TrackBlobEntity(keepId, blob))
             segments.deleteFor(keepId)
@@ -206,6 +218,7 @@ class SessionRepository(private val db: AppDatabase) {
             segments.insertAll(undo.segments)
             for (b in undo.blobs) tracks.putBlob(b)
             for (lap in undo.laps) db.lapDao().moveToSession(lap.id, lap.sessionId, lap.idx)
+            for (photo in undo.photos) db.photoDao().moveToSession(photo.id, photo.sessionId)
         }
     }
 

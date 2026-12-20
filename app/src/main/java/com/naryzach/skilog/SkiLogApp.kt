@@ -6,6 +6,8 @@ import com.naryzach.skilog.data.Library
 import com.naryzach.skilog.data.backup.BackupManager
 import com.naryzach.skilog.data.db.AppDatabase
 import com.naryzach.skilog.data.io.DataManager
+import com.naryzach.skilog.data.media.PhotoPinner
+import com.naryzach.skilog.data.media.PhotoStore
 import com.naryzach.skilog.data.net.OverpassClient
 import com.naryzach.skilog.data.repo.MountainRepository
 import com.naryzach.skilog.data.repo.TerrainRepository
@@ -33,6 +35,7 @@ class AppContainer(context: Context) {
     val terrain = TerrainRepository(context)
     val overpass = OverpassClient()
     val tracking = TrackingEngine(sessions, mountains, overpass, appScope, settingsSource = { settings.current() })
+    val photos = PhotoPinner(sessions, tracking)
     val dataManager = DataManager(
         context, db, settings, sessions, mountains,
         appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty(),
@@ -51,6 +54,7 @@ class SkiLogApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        container.appScope.launch { PhotoStore.removeEmptyLeftovers(this@SkiLogApp) }
         container.appScope.launch {
             // a day that was being recorded when the app died is offered back to the person
             container.tracking.recoverInterrupted()

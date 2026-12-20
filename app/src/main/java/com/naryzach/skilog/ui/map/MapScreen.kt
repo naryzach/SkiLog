@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -32,6 +33,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -61,12 +64,16 @@ import com.naryzach.skilog.core.Units
 import com.naryzach.skilog.tracking.NotificationText
 import com.naryzach.skilog.tracking.TrackStatus
 import com.naryzach.skilog.ui.components.MapLine
+import com.naryzach.skilog.ui.components.PhotoViewerDialog
 import com.naryzach.skilog.ui.components.Pill
 import com.naryzach.skilog.ui.components.TrackMap
 import com.naryzach.skilog.ui.components.container
+import com.naryzach.skilog.ui.components.rememberPhotoCapture
+import com.naryzach.skilog.ui.components.rememberPhotoPins
 import com.naryzach.skilog.ui.mountains.MountainPickerDialog
 import com.naryzach.skilog.ui.theme.extra
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -97,6 +104,13 @@ fun MapScreen(
     var showPicker by remember { mutableStateOf(false) }
     var userPickedMountain by remember { mutableStateOf(false) }
     var recenterTrigger by remember { mutableLongStateOf(0L) }
+    var viewingPhoto by remember { mutableStateOf<Long?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+
+    // pictures taken today, pinned where they were taken
+    val photos by remember(live.sessionId) { live.sessionId?.let { c.sessions.observePhotos(it) } ?: flowOf(emptyList()) }.collectAsStateWithLifecycle(emptyList())
+    val photoPins = rememberPhotoPins(photos)
+    val takePhoto = rememberPhotoCapture(live.sessionId) { msg -> scope.launch { snackbar.showSnackbar(msg) } }
 
     // Resolve current GPS location
     val fallbackLoc = remember { lastKnown(context) }
@@ -166,6 +180,7 @@ fun MapScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = {
@@ -219,6 +234,8 @@ fun MapScreen(
                 lines = lines,
                 modifier = Modifier.fillMaxSize(),
                 height = Dp.Unspecified,
+                photoPins = photoPins,
+                onPhotoClick = { viewingPhoto = it },
                 currentLocation = currentLoc,
                 currentBearing = currentBearing,
                 terrainRepo = c.terrain,
@@ -240,6 +257,21 @@ fun MapScreen(
                     contentColor = MaterialTheme.colorScheme.primary,
                 ) {
                     Icon(Icons.Filled.MyLocation, contentDescription = "Recenter on me")
+                }
+            }
+
+            // Take a picture and pin it where you are
+            if (live.isActive && live.sessionId != null && live.status != TrackStatus.WAITING_FOR_GPS) {
+                FloatingActionButton(
+                    onClick = takePhoto,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = if (currentLoc != null) 172.dp else 100.dp),
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ) {
+                    Icon(Icons.Filled.PhotoCamera, contentDescription = "Take a photo")
                 }
             }
 
@@ -304,6 +336,14 @@ fun MapScreen(
             }
         }
     }
+
+    val viewing = viewingPhoto?.let { id -> photos.firstOrNull { it.id == id } }
+    if (viewing != null) PhotoViewerDialog(
+        photo = viewing, u = settings?.units ?: com.naryzach.skilog.core.UnitSystem.METRIC,
+        onUpdateCaption = { text -> c.appScope.launch { c.sessions.updatePhotoCaption(viewing.id, text) } },
+        onRemove = { c.appScope.launch { c.sessions.deletePhoto(viewing.id) } },
+        onDismiss = { viewingPhoto = null },
+    )
 
     if (showPicker) {
         MountainPickerDialog(

@@ -72,11 +72,16 @@ import com.naryzach.skilog.core.UnitSystem
 import com.naryzach.skilog.core.Units
 import com.naryzach.skilog.data.db.SegmentEntity
 import com.naryzach.skilog.data.db.SessionEntity
+import com.naryzach.skilog.data.media.PhotoGeo
 import com.naryzach.skilog.ui.components.AppCard
 import com.naryzach.skilog.ui.components.ConfirmDialog
 import com.naryzach.skilog.ui.components.Fmt
 import com.naryzach.skilog.ui.components.MapLine
 import com.naryzach.skilog.ui.components.MapMarker
+import com.naryzach.skilog.ui.components.PhotoStrip
+import com.naryzach.skilog.ui.components.PhotoViewerDialog
+import com.naryzach.skilog.ui.components.SegmentDetailSheet
+import com.naryzach.skilog.ui.components.rememberPhotoPins
 import com.naryzach.skilog.ui.components.Profiles
 import com.naryzach.skilog.ui.components.ProfileBand
 import com.naryzach.skilog.ui.components.ProfileChart
@@ -130,14 +135,20 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
     var mapBySpeed by remember { mutableStateOf(true) }
     val u = settings.units
 
-    var selected by remember { mutableStateOf<Int?>(null) }
+    // the run or lift whose map and details are open (its index in the day), and the photo being looked at
+    var detail by remember { mutableStateOf<Int?>(null) }
+    var viewingPhoto by remember { mutableStateOf<Long?>(null) }
+    val photos by vm.photos.collectAsStateWithLifecycle()
+    val photoPins = rememberPhotoPins(photos)
+    // the moment under the finger while scrubbing "Through the day"; the map shows a dot where you were
+    var scrubTime by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.message.value = null } }
     val merged by vm.merged.collectAsStateWithLifecycle()
     LaunchedEffect(merged) {
         val result = merged ?: return@LaunchedEffect
         val choice = snackbar.showSnackbar(mergedMessage(result), "Undo", withDismissAction = true, duration = SnackbarDuration.Indefinite)
         vm.merged.value = null
-        if (choice == SnackbarResult.ActionPerformed) { selected = null; vm.undoMerge(result) }
+        if (choice == SnackbarResult.ActionPerformed) { detail = null; vm.undoMerge(result) }
     }
 
     val exportGpx = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/gpx+xml")) { uri ->
@@ -242,7 +253,10 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         SectionTitle("Map")
                         TrackMap(
-                            lines, markers = markers, colorBySpeed = mapBySpeed, topSpeed = max(s.topSpeed, 8.0), selectedId = selected,
+                            lines, markers = markers, colorBySpeed = mapBySpeed, topSpeed = max(s.topSpeed, 8.0),
+                            photoPins = photoPins, onPhotoClick = { viewingPhoto = it },
+                            cursorLocation = scrubTime?.let { at -> PhotoGeo.interpolateAt(t, at)?.let { it.lat to it.lon } },
+                            onLineClick = { idx -> if (segments.any { it.idx == idx && it.segmentType != SegmentType.REST }) detail = idx },
                             terrainBounds = terrainBounds, terrainStyle = terrainStyle, onStyleChange = vm::setTerrainStyle,
                             scaleLabel = { m -> if (u == UnitSystem.IMPERIAL) { if (m >= 1609) "${Units.num(m / 1609.344, 1)} mi" else "${Units.num(m / 0.3048, 0)} ft" } else { if (m >= 1000) "${Units.num(m / 1000, 1)} km" else "${Units.num(m, 0)} m" } },
                         )
@@ -251,6 +265,7 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
                             Switch(mapBySpeed, { mapBySpeed = it })
                         }
                         Legend()
+                        Text("Tap a run or lift on the map, or in the list below, to see it up close.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 item {
@@ -268,8 +283,17 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
                         }
                         ProfileChart(
                             series, bands, unit = if (profileSpeed) Units.speedLabel(u) else Units.heightLabel(u), timeLabel = timeLabel,
-                            selectedBand = selected, lineColor = if (profileSpeed) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                            lineColor = if (profileSpeed) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                            onCursor = { scrubTime = it },
                         )
+                        Text("Drag along the chart to see where you were on the map.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                // after the chart, so the map and the chart can be on screen together
+                if (photos.isNotEmpty()) item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Photos · ${photos.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        PhotoStrip(photos, zone) { viewingPhoto = it.id }
                     }
                 }
             }
@@ -286,7 +310,7 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
             val counters = HashMap<SegmentType, Int>()
             val numbered = rows.map { r -> val n = (counters[r.segmentType] ?: 0) + 1; counters[r.segmentType] = n; r to n }
             items(numbered, key = { it.first.id }) { (seg, n) ->
-                SegmentRow(seg, n, u, timeLabel, isSelected = selected == seg.idx, onClick = { selected = if (selected == seg.idx) null else seg.idx }, onChangeType = { vm.changeType(seg.id, it) })
+                SegmentRow(seg, n, u, timeLabel, onClick = { if (seg.segmentType != SegmentType.REST) detail = seg.idx }, onChangeType = { vm.changeType(seg.id, it) })
             }
             // ---- fast laps -------------------------------------------------------------------------------------------------
             if (laps.isNotEmpty()) {
@@ -313,6 +337,18 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
     }
 
     // ---- dialogs ------------------------------------------------------------------------------------------------------
+    val openSegment = detail?.let { idx -> segments.firstOrNull { it.idx == idx } }
+    if (openSegment != null && s != null) SegmentDetailSheet(
+        segment = openSegment.toSegment(),
+        number = segments.count { it.segmentType == openSegment.segmentType && it.idx <= openSegment.idx },
+        track = track, photos = photos, u = u, zone = s.zone,
+        onPhotoClick = { viewingPhoto = it.id }, onDismiss = { detail = null },
+    )
+    val viewing = viewingPhoto?.let { id -> photos.firstOrNull { it.id == id } }
+    if (viewing != null && s != null) PhotoViewerDialog(
+        photo = viewing, u = u, zone = s.zone,
+        onUpdateCaption = { vm.setPhotoCaption(viewing.id, it) }, onRemove = { vm.removePhoto(viewing.id) }, onDismiss = { viewingPhoto = null },
+    )
     if (editing && s != null) EditDetailsDialog(s, { title, notes, rating, cond -> vm.saveDetails(title, notes, rating, cond) }, { editing = false })
     if (pickingMountain) {
         val t = track
@@ -328,7 +364,7 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
             current = s,
             candidates = candidates,
             u = u,
-            onMerge = { ids -> merging = false; selected = null; vm.mergeWith(ids) },
+            onMerge = { ids -> merging = false; detail = null; vm.mergeWith(ids) },
             onDismiss = { merging = false },
         )
     }
@@ -337,7 +373,9 @@ fun DayDetailScreen(id: String, onBack: () -> Unit, onOpenMountain: (String) -> 
         "Re-analyze", { vm.reanalyze() }, { confirmReanalyze = false },
     )
     if (confirmDelete) ConfirmDialog(
-        "Delete this day?", "The day and its GPS track are deleted from this phone. Backups already made are not touched.",
+        "Delete this day?",
+        "The day and its GPS track are deleted from this phone. Backups already made are not touched." +
+            if (photos.isNotEmpty()) " Its ${if (photos.size == 1) "photo stays" else "${photos.size} photos stay"} in your Photos app." else "",
         "Delete", { vm.delete(onBack) }, { confirmDelete = false }, destructive = true,
     )
 }
@@ -382,16 +420,13 @@ private fun TimeLegend(label: String, ms: Long, color: Color, total: Long) {
 }
 
 @Composable
-private fun SegmentRow(seg: SegmentEntity, number: Int, u: UnitSystem, timeLabel: (Long) -> String, isSelected: Boolean, onClick: () -> Unit, onChangeType: (SegmentType) -> Unit) {
+private fun SegmentRow(seg: SegmentEntity, number: Int, u: UnitSystem, timeLabel: (Long) -> String, onClick: () -> Unit, onChangeType: (SegmentType) -> Unit) {
     val e = MaterialTheme.extra
     val color = e.forType(seg.segmentType)
     var menu by remember { mutableStateOf(false) }
     // a gondola ridden back down is a lift that goes down
     val rideDown = seg.segmentType == SegmentType.LIFT && seg.endAlt < seg.startAlt - 20
-    AppCard(
-        onClick = onClick, shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-    ) {
+    AppCard(onClick = onClick, shape = RoundedCornerShape(14.dp)) {
         Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(34.dp).clip(CircleShape).background(color.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
                 Text(if (seg.segmentType == SegmentType.REST) "·" else "$number", color = color, fontWeight = FontWeight.Bold)
@@ -536,7 +571,7 @@ internal fun mapLines(track: Track, segments: List<SegmentEntity>, colors: Extra
         MapLine(
             lat = DoubleArray(idx.size) { track.lat[idx[it]] }, lon = DoubleArray(idx.size) { track.lon[idx[it]] },
             color = colors.forType(type), id = s.idx, dashed = type == SegmentType.LIFT || type == SegmentType.CLIMB,
-            widthDp = if (type == SegmentType.REST) 1.5f else 3.5f,
+            widthDp = if (type == SegmentType.REST) 1.5f else 3.5f, tappable = type != SegmentType.REST,
             speeds = if (type == SegmentType.RUN) DoubleArray(idx.size) { speeds[idx[it]].let { v -> if (v.isNaN()) 0.0 else v } } else null,
         )
     }

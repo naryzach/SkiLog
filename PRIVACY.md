@@ -1,6 +1,6 @@
 # SkiLog privacy policy
 
-*Effective December 7, 2026. The published copy is at https://naryzach.github.io/privacy/skilog.html.*
+*Effective December 19, 2026. The published copy is at https://naryzach.github.io/privacy/skilog.html.*
 
 SkiLog is a ski tracker that keeps your data on your phone. It has no accounts, no advertising, no analytics and no third-party SDKs.
 
@@ -9,7 +9,11 @@ SkiLog is a ski tracker that keeps your data on your phone. It has no accounts, 
 - **Precise location (GPS)** while you are recording a ski day, including with the screen off. It is used to find your runs, lifts, speeds,
   distance and the mountain you are at.
 - **Barometer** (altitude), and during a *fast lap* the **motion sensor** (G-force) and the **GPS satellite count**.
-- What you type: day titles, notes, ratings, conditions, mountain names.
+- What you type: day titles, notes, ratings, conditions, mountain names, photo captions.
+- **Pictures you take with the camera button.** SkiLog opens your phone's own camera app, and the camera app saves the picture in
+  your Photos library (an album called *SkiLog*), where the Photos app and any other gallery find it. SkiLog keeps only a link to
+  the picture, when and where it was taken (worked out from the track you recorded) and a caption if you type one. It does not use
+  the camera itself, so it does not ask for the camera permission, and it cannot see the other pictures in your library.
 
 SkiLog asks for location only while the app is in use; it does not ask for background location. Recording keeps going with the
 screen off as a foreground service with a visible notification. While the app is open and you are not recording, it may read the
@@ -31,12 +35,15 @@ phone's last known position to show which ski area you are near and to center th
 - **Backups you set up.** If you choose a folder (Google Drive, OneDrive, Dropbox ...) or a WebDAV server (a NAS), the backup file is
   written there, to a place you control, and the NAS password is kept on the phone, encrypted with the Android Keystore. With an
   `http://` address instead of `https://`, the password and files travel unencrypted.
+- **Pictures stay in your Photos library.** SkiLog never uploads or copies them. A backup made by SkiLog holds the links and
+  positions but not the pictures; whether Photos backs the pictures up is controlled by the phone (Google Photos, say), not by SkiLog.
 - **Files you export or share.** GPX, CSV and backup files go only where you send them.
 - **Android's own backup.** If you have Google's device backup turned on in the phone's settings, Android may include the app's data
   (not the stored NAS password) in your Google account backup. That is controlled by the phone, not by SkiLog.
 
 ## Your control
 
+Deleting a day removes its photo markers but leaves the pictures in your Photos library until you delete them there.
 You can delete a day or a lap at any time, and *Settings > Import & export > Erase all data* removes everything the app holds.
 Uninstalling the app deletes its data on the phone. Backups you made yourself stay where you put them until you delete them.
 

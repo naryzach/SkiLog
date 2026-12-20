@@ -221,6 +221,24 @@ data class LapEntity(
     }
 }
 
+/** A photo taken during (or pinned to) a day. Only the MediaStore URI and coordinates live here — the JPEG stays in the phone's Photos gallery. */
+@Serializable
+@Entity(
+    tableName = "photos",
+    foreignKeys = [ForeignKey(SessionEntity::class, ["id"], ["sessionId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("sessionId")],
+)
+data class PhotoEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sessionId: String,
+    val uri: String,
+    val takenAt: Long,
+    val lat: Double,
+    val lon: Double,
+    val alt: Double? = null,
+    val caption: String = "",
+)
+
 /** A mountain the person added, or one found through OpenStreetMap and remembered for next time. */
 @Serializable
 @Entity(tableName = "user_mountains")

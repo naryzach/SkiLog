@@ -145,3 +145,30 @@ interface LapDao {
     @Query("DELETE FROM laps WHERE id = :id")
     suspend fun delete(id: Long)
 }
+
+@Dao
+interface PhotoDao {
+    @Query("SELECT * FROM photos WHERE sessionId = :sessionId ORDER BY takenAt")
+    fun observeFor(sessionId: String): Flow<List<PhotoEntity>>
+
+    @Query("SELECT * FROM photos WHERE sessionId = :sessionId ORDER BY takenAt")
+    suspend fun listFor(sessionId: String): List<PhotoEntity>
+
+    @Query("SELECT * FROM photos")
+    suspend fun all(): List<PhotoEntity>
+
+    @Insert
+    suspend fun insert(photo: PhotoEntity): Long
+
+    @Insert
+    suspend fun insertAll(photos: List<PhotoEntity>)
+
+    @Query("UPDATE photos SET caption = :caption WHERE id = :id")
+    suspend fun updateCaption(id: Long, caption: String)
+
+    @Query("UPDATE photos SET sessionId = :sessionId WHERE id = :id")
+    suspend fun moveToSession(id: Long, sessionId: String)
+
+    @Query("DELETE FROM photos WHERE id = :id")
+    suspend fun delete(id: Long)
+}

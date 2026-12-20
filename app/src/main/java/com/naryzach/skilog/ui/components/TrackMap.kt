@@ -25,18 +25,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,9 +78,24 @@ class MapLine(
     val dashed: Boolean = false,
     val widthDp: Float = 3f,
     val speeds: DoubleArray? = null,
+    /** False for a line that is only context (a rest), so a tap near it opens nothing. */
+    val tappable: Boolean = true,
 )
 
+/** Squared distance from point (px, py) to the segment (ax, ay)-(bx, by), all in screen pixels. */
+internal fun distanceToSegmentSq(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
+    val dx = bx - ax
+    val dy = by - ay
+    val len2 = dx * dx + dy * dy
+    val t = if (len2 <= 0f) 0f else (((px - ax) * dx + (py - ay) * dy) / len2).coerceIn(0f, 1f)
+    val ex = ax + t * dx - px
+    val ey = ay + t * dy - py
+    return ex * ex + ey * ey
+}
+
 class MapMarker(val lat: Double, val lon: Double, val color: Color)
+
+class MapPhotoPin(val id: Long, val lat: Double, val lon: Double, val thumbnail: ImageBitmap? = null)
 
 private const val SPEED_BUCKETS = 24
 
@@ -94,6 +113,12 @@ fun TrackMap(
     modifier: Modifier = Modifier,
     height: Dp = 280.dp,
     markers: List<MapMarker> = emptyList(),
+    photoPins: List<MapPhotoPin> = emptyList(),
+    onPhotoClick: ((Long) -> Unit)? = null,
+    /** Called with the [MapLine.id] of the run or lift that was tapped. */
+    onLineClick: ((Int) -> Unit)? = null,
+    /** A dot showing where you were at the moment being scrubbed on a chart (latitude, longitude). */
+    cursorLocation: Pair<Double, Double>? = null,
     currentLocation: Pair<Double, Double>? = null,
     currentBearing: Float? = null,
     colorBySpeed: Boolean = false,
@@ -174,6 +199,27 @@ fun TrackMap(
         pan = Offset(size.width / 2f - p.x * targetZoom, size.height / 2f - p.y * targetZoom)
     }
 
+    // keep the scrubbing dot in view: if the map is zoomed in and the dot would leave the screen, slide the map to it
+    LaunchedEffect(cursorLocation) {
+        val loc = cursorLocation ?: return@LaunchedEffect
+        val g = geo ?: return@LaunchedEffect
+        if (zoom <= 1.001f || size.width == 0 || size.height == 0) return@LaunchedEffect
+        val p = g.project(loc.first, loc.second)
+        val sx = p.x * zoom + pan.x
+        val sy = p.y * zoom + pan.y
+        val mx = size.width * 0.15f
+        val my = size.height * 0.15f
+        if (sx < mx || sx > size.width - mx || sy < my || sy > size.height - my) {
+            pan = Offset(size.width / 2f - p.x * zoom, size.height / 2f - p.y * zoom)
+        }
+    }
+
+    val latestGeo by rememberUpdatedState(geo)
+    val latestPins by rememberUpdatedState(photoPins)
+    val latestOnPhotoClick by rememberUpdatedState(onPhotoClick)
+    val latestLines by rememberUpdatedState(lines)
+    val latestOnLineClick by rememberUpdatedState(onLineClick)
+
     val boxModifier = if (height == Dp.Unspecified) modifier.fillMaxSize() else modifier.fillMaxWidth().height(height)
     Box(boxModifier.clip(RoundedCornerShape(18.dp)).background(bg)) {
         Canvas(
@@ -201,7 +247,54 @@ fun TrackMap(
                         } while (event.changes.any { it.pressed })
                     }
                 }
-                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoom = 1f; pan = Offset.Zero }) },
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = { zoom = 1f; pan = Offset.Zero },
+                        onTap = { tap ->
+                            val g = latestGeo ?: return@detectTapGestures
+                            // a photo pin sits on top of the line, so it wins
+                            val pinClick = latestOnPhotoClick
+                            val pins = latestPins
+                            if (pinClick != null && pins.isNotEmpty()) {
+                                val hitR = 28.dp.toPx()
+                                val pinCenterOffsetY = 19.6f.dp.toPx()
+                                var bestId: Long? = null
+                                var bestDistSq = hitR * hitR
+                                for (pin in pins) {
+                                    val p = g.project(pin.lat, pin.lon)
+                                    val dx = tap.x - (p.x * zoom + pan.x)
+                                    val dy = tap.y - (p.y * zoom + pan.y - pinCenterOffsetY)
+                                    val d2 = dx * dx + dy * dy
+                                    if (d2 <= bestDistSq) {
+                                        bestDistSq = d2
+                                        bestId = pin.id
+                                    }
+                                }
+                                if (bestId != null) { pinClick(bestId); return@detectTapGestures }
+                            }
+                            // otherwise the nearest run or lift within a fingertip
+                            val lineClick = latestOnLineClick ?: return@detectTapGestures
+                            val reach = 24.dp.toPx()
+                            var bestLine = -1
+                            var bestSq = reach * reach
+                            for (line in latestLines) {
+                                if (!line.tappable || line.id < 0 || line.lat.size < 2) continue
+                                var prev = g.project(line.lat[0], line.lon[0])
+                                for (k in 1 until line.lat.size) {
+                                    val cur = g.project(line.lat[k], line.lon[k])
+                                    val d2 = distanceToSegmentSq(
+                                        tap.x, tap.y,
+                                        prev.x * zoom + pan.x, prev.y * zoom + pan.y,
+                                        cur.x * zoom + pan.x, cur.y * zoom + pan.y,
+                                    )
+                                    if (d2 < bestSq) { bestSq = d2; bestLine = line.id }
+                                    prev = cur
+                                }
+                            }
+                            if (bestLine >= 0) lineClick(bestLine)
+                        },
+                    )
+                },
         ) {
             val g = geo ?: return@Canvas
 
@@ -313,6 +406,58 @@ fun TrackMap(
                 val c = Offset(p.x * zoom + pan.x, p.y * zoom + pan.y)
                 drawCircle(Color.White, markerRadius + 2.dp.toPx(), c)
                 drawCircle(m.color, markerRadius, c)
+            }
+
+            // Geotagged photo pins (circular thumbnail with crisp white border & pointer)
+            if (photoPins.isNotEmpty()) {
+                val pinR = 16.dp.toPx()
+                val ringW = 2.5.dp.toPx()
+                val pointerH = 6.dp.toPx()
+                val pinAccent = Color(0xFFFF8F00)
+                for (pin in photoPins) {
+                    val p = g.project(pin.lat, pin.lon)
+                    val tip = Offset(p.x * zoom + pan.x, p.y * zoom + pan.y)
+                    val center = Offset(tip.x, tip.y - pinR - pointerH * 0.6f)
+                    val tail = Path().apply {
+                        moveTo(tip.x, tip.y)
+                        lineTo(center.x - pinR * 0.45f, center.y + pinR * 0.65f)
+                        lineTo(center.x + pinR * 0.45f, center.y + pinR * 0.65f)
+                        close()
+                    }
+                    drawPath(tail, Color.White)
+                    drawCircle(Color.Black.copy(alpha = 0.28f), pinR + ringW + 1.dp.toPx(), Offset(center.x, center.y + 1.dp.toPx()))
+                    drawCircle(Color.White, pinR + ringW, center)
+                    val bmp = pin.thumbnail
+                    if (bmp != null) {
+                        val oval = Path().apply { addOval(Rect(center.x - pinR, center.y - pinR, center.x + pinR, center.y + pinR)) }
+                        clipPath(oval) {
+                            val side = min(bmp.width, bmp.height)
+                            val sx = (bmp.width - side) / 2
+                            val sy = (bmp.height - side) / 2
+                            val dst = (pinR * 2f).roundToInt().coerceAtLeast(1)
+                            drawImage(
+                                image = bmp,
+                                srcOffset = IntOffset(sx, sy),
+                                srcSize = IntSize(side, side),
+                                dstOffset = IntOffset((center.x - pinR).roundToInt(), (center.y - pinR).roundToInt()),
+                                dstSize = IntSize(dst, dst),
+                            )
+                        }
+                    } else {
+                        drawCircle(pinAccent, pinR, center)
+                        drawCircle(Color.White, pinR * 0.36f, center)
+                    }
+                    drawCircle(pinAccent, pinR + ringW, center, style = Stroke(width = 1.2.dp.toPx()))
+                }
+            }
+
+            // where you were at the moment being scrubbed on a chart
+            if (cursorLocation != null) {
+                val p = g.project(cursorLocation.first, cursorLocation.second)
+                val c = Offset(p.x * zoom + pan.x, p.y * zoom + pan.y)
+                drawCircle(Color(0x33111827), 16.dp.toPx(), c)
+                drawCircle(Color.White, 8.dp.toPx(), c)
+                drawCircle(Color(0xFF111827), 5.5f.dp.toPx(), c)
             }
 
             // Current user location
