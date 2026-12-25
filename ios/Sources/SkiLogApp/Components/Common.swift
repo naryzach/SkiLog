@@ -47,10 +47,11 @@ public enum Fmt {
         return "\(cal.component(.day, from: date))"
     }
 
-    public static func year(_ date: Date, timeZone: TimeZone = .current) -> Int {
+    /// As text, because a number inside a `Text` gets a separator: "2,026".
+    public static func year(_ date: Date, timeZone: TimeZone = .current) -> String {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
-        return cal.component(.year, from: date)
+        return String(cal.component(.year, from: date))
     }
 
     public static func weekdayYear(_ date: Date, timeZone: TimeZone = .current) -> String {

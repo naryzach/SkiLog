@@ -46,7 +46,7 @@ jobs:
           trap 'xcrun simctl shutdown "$phone" || true; xcrun simctl shutdown "$small" || true; xcrun simctl delete "$phone" "$small"; xcrun simctl list devices | grep skilog-ci || echo "The devices are gone"' EXIT
           TEST_RUNNER_SCREENS="$PWD/build/screens" xcrun xcodebuild test -project "$APP.xcodeproj" -scheme "$APP" \
             -destination "id=$phone" -destination "id=$small" -derivedDataPath build/DerivedData -quiet \
-            || { for f in build/screens/problem-*.txt; do head -n 140 "$f" | grep -v ' Other, ' | sed -E 's/^ +/ /; s/0x[0-9a-f]+, //' | cut -c1-200; done; exit 1; }
+            || { for f in build/screens/problem-*.txt; do grep -v ' Other, ' "$f" | grep -vE '[{][{]-?[0-9.]+, (-|[0-9]{4})' | head -n 110 | sed -E 's/^ +/ /; s/0x[0-9a-f]+, //' | cut -c1-200; done; exit 1; }
       - name: Pictures of the screens
         if: always() && github.event_name == 'pull_request'
         uses: forgejo/upload-artifact@v4

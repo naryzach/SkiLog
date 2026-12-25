@@ -187,6 +187,9 @@ final class ScreensTest: XCTestCase {
         picture("26-choose-mountain")
         let search = app.searchFields.firstMatch
         tap(search, "search")
+        // The first letters get lost while the keyboard is still coming up.
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+        Thread.sleep(forTimeInterval: 0.7)
         search.typeText("Zermatt")
         picture("27-search")
         tap(button(startingWith: "Zermatt"), "Zermatt")
