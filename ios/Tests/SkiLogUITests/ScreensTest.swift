@@ -86,6 +86,15 @@ final class ScreensTest: XCTestCase {
         XCTFail("\(part) is not on the screen", line: line)
     }
 
+    /// Taps a button of a question. A tap while the question is still coming up can get lost, so it is asked for again.
+    private func answer(_ name: String, line: UInt = #line) {
+        let choice = app.alerts.buttons[name].firstMatch
+        guard choice.waitForExistence(timeout: 5) else { return XCTFail("There is no question with \(name)", line: line) }
+        Thread.sleep(forTimeInterval: 0.5)
+        choice.tap()
+        if !app.alerts.firstMatch.waitForNonExistence(withTimeout: 2), choice.exists { choice.tap() }
+    }
+
     private func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
 
     // MARK: - Tests
@@ -118,9 +127,12 @@ final class ScreensTest: XCTestCase {
             picture("08-pick-photo")
             photo.tap()
             XCTAssertTrue(button("Take a photo, 1 so far").waitForExistence(timeout: 8))
+            // The choice of photos is still going down, and takes every tap until then.
+            Thread.sleep(forTimeInterval: 1.5)
         } else {
             picture("08-no-photos")
             tap("Cancel")
+            Thread.sleep(forTimeInterval: 1.5)
         }
 
         tap("Pause")
@@ -146,7 +158,7 @@ final class ScreensTest: XCTestCase {
         tap("Carry on recording")
         tap("Stop")
         picture("14-finish")
-        app.alerts.buttons["Finish and save"].tap()
+        answer("Finish and save")
         see("Recent days")
         picture("15-home-with-day", after: 1.5)
     }
@@ -211,12 +223,12 @@ final class ScreensTest: XCTestCase {
         let goal = app.alerts.textFields.firstMatch
         tap(goal, "goal")
         goal.typeText("99999999999999999999")
-        app.alerts.buttons["Save"].tap()
+        answer("Save")
         tap(button(startingWith: "Vertical goal"), "Vertical goal")
         tap(goal, "goal")
         goal.typeText("99999999999999999999")
         picture("52-goal")
-        app.alerts.buttons["Save"].tap()
+        answer("Save")
         picture("53-settings-goals")
         tap(button(startingWith: "Backup"), "Backup", scroll: true)
         picture("54-backup")
@@ -266,7 +278,7 @@ final class ScreensTest: XCTestCase {
         picture("70-landscape-live", after: 2)
         tap("Stop", scroll: true)
         picture("71-landscape-finish")
-        app.alerts.buttons["Finish and save"].tap()
+        answer("Finish and save")
         see("season")
         picture("72-landscape-home", after: 1.5)
     }

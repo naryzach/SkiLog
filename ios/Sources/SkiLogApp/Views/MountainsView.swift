@@ -272,8 +272,9 @@ public struct MountainDetailView: View {
                 }
             }
             let finalBounds = hasCoords ? TerrainBounds.overview(minLat: minLat, maxLat: maxLat, minLon: minLon, maxLon: maxLon) : nil
+            let lines = out
             await MainActor.run {
-                self.heatmapLines = out
+                self.heatmapLines = lines
                 if let fb = finalBounds { self.bounds = fb }
                 self.loadingLines = false
             }

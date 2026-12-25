@@ -293,6 +293,7 @@ public struct DayRowCard: View {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 18, weight: .bold))
                                 .foregroundColor(p.onPrimary)
+                                .accessibilityHidden(true)
                         } else {
                             Text(Fmt.dayOfMonth(session.startTime, timeZone: session.timeZone))
                                 .font(.system(size: 20, weight: .bold).monospacedDigit())
