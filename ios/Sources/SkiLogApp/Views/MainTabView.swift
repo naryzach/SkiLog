@@ -3,44 +3,45 @@ import SwiftUI
 import SkiLogKit
 #endif
 
+/// Exact 4-tab navigation matching Android v1.1.6:
+/// Ski (or Board when sport == Snowboarding), Days, Stats, Mountains.
+/// Trail Map and Settings live in the Home top navigation bar.
 public struct MainTabView: View {
-    @EnvironmentObject var state: AppState
-    @State private var selectedTab: Int = 0
+    @EnvironmentObject var appState: AppState
+    @Environment(\.skiPalette) private var p
 
     public init() {}
 
     public var body: some View {
-        TabView(selection: $selectedTab) {
-            DaysView()
+        let isBoard = appState.settings.sport == .snowboard
+        TabView(selection: $appState.selectedTab) {
+            HomeView()
                 .tabItem {
-                    Label("Days", systemImage: "figure.skiing.downhill")
+                    Label(
+                        isBoard ? "Board" : "Ski",
+                        systemImage: isBoard ? "figure.snowboarding" : "figure.skiing.downhill"
+                    )
                 }
                 .tag(0)
 
-            ActiveTrackerView()
+            DaysView()
                 .tabItem {
-                    Label("Live Tracker", systemImage: "record.circle.fill")
+                    Label("Days", systemImage: "calendar")
                 }
                 .tag(1)
 
-            MountainsView()
+            StatsView()
                 .tabItem {
-                    Label("Resorts", systemImage: "mountain.2.fill")
+                    Label("Stats", systemImage: "chart.bar.fill")
                 }
                 .tag(2)
 
-            SeasonStatsView()
+            MountainsView()
                 .tabItem {
-                    Label("Stats", systemImage: "chart.bar.xaxis")
+                    Label("Mountains", systemImage: "mountain.2.fill")
                 }
                 .tag(3)
-
-            SettingsView()
-                .tabItem {
-                    Label("Settings", systemImage: "gearshape.fill")
-                }
-                .tag(4)
         }
-        .tint(.blue)
+        .tint(p.primary)
     }
 }

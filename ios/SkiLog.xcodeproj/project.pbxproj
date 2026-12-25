@@ -9,32 +9,96 @@
 /* Begin PBXBuildFile section */
 		A1000001 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000001 /* AppState.swift */; };
 		A1000002 /* SkiLogApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000002 /* SkiLogApp.swift */; };
-		A1000003 /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000003 /* MainTabView.swift */; };
-		A1000004 /* MountainsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000004 /* MountainsView.swift */; };
-		A1000005 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000005 /* SettingsView.swift */; };
-		A1000006 /* SeasonStatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000006 /* SeasonStatsView.swift */; };
-		A1000007 /* DaysView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000007 /* DaysView.swift */; };
-		A1000008 /* DayDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000008 /* DayDetailView.swift */; };
-		A1000009 /* ActiveTrackerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000009 /* ActiveTrackerView.swift */; };
-		A100000A /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A /* Models.swift */; };
-		A100000B /* SkiLogRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000B /* SkiLogRepository.swift */; };
-		A100000C /* SeasonAnalytics.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C /* SeasonAnalytics.swift */; };
+		A1000003 /* SkiLogTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000003 /* SkiLogTheme.swift */; };
+		A1000004 /* Common.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000004 /* Common.swift */; };
+		A1000005 /* Charts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000005 /* Charts.swift */; };
+		A1000006 /* TrackMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000006 /* TrackMapView.swift */; };
+		A1000007 /* SegmentDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000007 /* SegmentDetailSheet.swift */; };
+		A1000008 /* MountainPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000008 /* MountainPickerSheet.swift */; };
+		A1000009 /* LapPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000009 /* LapPanelView.swift */; };
+		A100000A /* PhotoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A /* PhotoStore.swift */; };
+		A100000B /* TerrainTileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000B /* TerrainTileStore.swift */; };
+		A100000C /* TrackingManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C /* TrackingManager.swift */; };
+		A100000D /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000D /* MainTabView.swift */; };
+		A100000E /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000E /* HomeView.swift */; };
+		A100000F /* MapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000F /* MapView.swift */; };
+		A1000010 /* DaysView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000010 /* DaysView.swift */; };
+		A1000011 /* DayDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000011 /* DayDetailView.swift */; };
+		A1000012 /* StatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000012 /* StatsView.swift */; };
+		A1000013 /* MountainsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000013 /* MountainsView.swift */; };
+		A1000014 /* LapsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000014 /* LapsView.swift */; };
+		A1000015 /* LapDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000015 /* LapDetailView.swift */; };
+		A1000016 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000016 /* SettingsView.swift */; };
+		A1000017 /* DataView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000017 /* DataView.swift */; };
+		A1000018 /* BackupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000018 /* BackupView.swift */; };
+		A1000019 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000019 /* Models.swift */; };
+		A100001A /* Track.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001A /* Track.swift */; };
+		A100001B /* Segmenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001B /* Segmenter.swift */; };
+		A100001C /* Lap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001C /* Lap.swift */; };
+		A100001D /* Mountains.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001D /* Mountains.swift */; };
+		A100001E /* Seasons.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001E /* Seasons.swift */; };
+		A100001F /* Terrain.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001F /* Terrain.swift */; };
+		A1000020 /* ProfileSeries.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000020 /* ProfileSeries.swift */; };
+		A1000021 /* AltitudeFuser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000021 /* AltitudeFuser.swift */; };
+		A1000022 /* AutoStopPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000022 /* AutoStopPolicy.swift */; };
+		A1000023 /* LapDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000023 /* LapDetector.swift */; };
+		A1000024 /* PhotoGeo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000024 /* PhotoGeo.swift */; };
+		A1000025 /* MergeRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000025 /* MergeRules.swift */; };
+		A1000026 /* SkiLogRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000026 /* SkiLogRepository.swift */; };
+		A1000027 /* SeasonAnalytics.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000027 /* SeasonAnalytics.swift */; };
+		A1000028 /* Gpx.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000028 /* Gpx.swift */; };
+		A1000029 /* Skiz.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000029 /* Skiz.swift */; };
+		A100002A /* ZipArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100002A /* ZipArchive.swift */; };
+		A100002B /* DataExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100002B /* DataExporter.swift */; };
+		A100002C /* resorts.tsv in Resources */ = {isa = PBXBuildFile; fileRef = B100002C /* resorts.tsv */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		C1000001 /* SkiLog.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SkiLog.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B1000001 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState.swift"; sourceTree = "<group>"; };
 		B1000002 /* SkiLogApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SkiLogApp.swift"; sourceTree = "<group>"; };
-		B1000003 /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/MainTabView.swift"; sourceTree = "<group>"; };
-		B1000004 /* MountainsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/MountainsView.swift"; sourceTree = "<group>"; };
-		B1000005 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/SettingsView.swift"; sourceTree = "<group>"; };
-		B1000006 /* SeasonStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/SeasonStatsView.swift"; sourceTree = "<group>"; };
-		B1000007 /* DaysView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/DaysView.swift"; sourceTree = "<group>"; };
-		B1000008 /* DayDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/DayDetailView.swift"; sourceTree = "<group>"; };
-		B1000009 /* ActiveTrackerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/ActiveTrackerView.swift"; sourceTree = "<group>"; };
-		B100000A /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Models/Models.swift"; sourceTree = "<group>"; };
-		B100000B /* SkiLogRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Storage/SkiLogRepository.swift"; sourceTree = "<group>"; };
-		B100000C /* SeasonAnalytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Analytics/SeasonAnalytics.swift"; sourceTree = "<group>"; };
+		B1000003 /* SkiLogTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Theme/SkiLogTheme.swift"; sourceTree = "<group>"; };
+		B1000004 /* Common.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components/Common.swift"; sourceTree = "<group>"; };
+		B1000005 /* Charts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components/Charts.swift"; sourceTree = "<group>"; };
+		B1000006 /* TrackMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components/TrackMapView.swift"; sourceTree = "<group>"; };
+		B1000007 /* SegmentDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components/SegmentDetailSheet.swift"; sourceTree = "<group>"; };
+		B1000008 /* MountainPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components/MountainPickerSheet.swift"; sourceTree = "<group>"; };
+		B1000009 /* LapPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components/LapPanelView.swift"; sourceTree = "<group>"; };
+		B100000A /* PhotoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/PhotoStore.swift"; sourceTree = "<group>"; };
+		B100000B /* TerrainTileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/TerrainTileStore.swift"; sourceTree = "<group>"; };
+		B100000C /* TrackingManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/TrackingManager.swift"; sourceTree = "<group>"; };
+		B100000D /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/MainTabView.swift"; sourceTree = "<group>"; };
+		B100000E /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/HomeView.swift"; sourceTree = "<group>"; };
+		B100000F /* MapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/MapView.swift"; sourceTree = "<group>"; };
+		B1000010 /* DaysView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/DaysView.swift"; sourceTree = "<group>"; };
+		B1000011 /* DayDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/DayDetailView.swift"; sourceTree = "<group>"; };
+		B1000012 /* StatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/StatsView.swift"; sourceTree = "<group>"; };
+		B1000013 /* MountainsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/MountainsView.swift"; sourceTree = "<group>"; };
+		B1000014 /* LapsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/LapsView.swift"; sourceTree = "<group>"; };
+		B1000015 /* LapDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/LapDetailView.swift"; sourceTree = "<group>"; };
+		B1000016 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/SettingsView.swift"; sourceTree = "<group>"; };
+		B1000017 /* DataView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/DataView.swift"; sourceTree = "<group>"; };
+		B1000018 /* BackupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/BackupView.swift"; sourceTree = "<group>"; };
+		B1000019 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Models/Models.swift"; sourceTree = "<group>"; };
+		B100001A /* Track.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Track.swift"; sourceTree = "<group>"; };
+		B100001B /* Segmenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Segmenter.swift"; sourceTree = "<group>"; };
+		B100001C /* Lap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Lap.swift"; sourceTree = "<group>"; };
+		B100001D /* Mountains.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Mountains.swift"; sourceTree = "<group>"; };
+		B100001E /* Seasons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Seasons.swift"; sourceTree = "<group>"; };
+		B100001F /* Terrain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Terrain.swift"; sourceTree = "<group>"; };
+		B1000020 /* ProfileSeries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/ProfileSeries.swift"; sourceTree = "<group>"; };
+		B1000021 /* AltitudeFuser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Tracking/AltitudeFuser.swift"; sourceTree = "<group>"; };
+		B1000022 /* AutoStopPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Tracking/AutoStopPolicy.swift"; sourceTree = "<group>"; };
+		B1000023 /* LapDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Tracking/LapDetector.swift"; sourceTree = "<group>"; };
+		B1000024 /* PhotoGeo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Media/PhotoGeo.swift"; sourceTree = "<group>"; };
+		B1000025 /* MergeRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Storage/MergeRules.swift"; sourceTree = "<group>"; };
+		B1000026 /* SkiLogRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Storage/SkiLogRepository.swift"; sourceTree = "<group>"; };
+		B1000027 /* SeasonAnalytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Analytics/SeasonAnalytics.swift"; sourceTree = "<group>"; };
+		B1000028 /* Gpx.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "IO/Gpx.swift"; sourceTree = "<group>"; };
+		B1000029 /* Skiz.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "IO/Skiz.swift"; sourceTree = "<group>"; };
+		B100002A /* ZipArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "IO/ZipArchive.swift"; sourceTree = "<group>"; };
+		B100002B /* DataExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "IO/DataExporter.swift"; sourceTree = "<group>"; };
+		B100002C /* resorts.tsv */ = {isa = PBXFileReference; lastKnownFileType = text.tab-separated-values; path = "Resources/resorts.tsv"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -46,6 +110,17 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		R1000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A100002C /* resorts.tsv in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXGroup section */
 		E1000001 = {
@@ -79,13 +154,28 @@
 			children = (
 				B1000001 /* AppState.swift */,
 				B1000002 /* SkiLogApp.swift */,
-				B1000003 /* MainTabView.swift */,
-				B1000004 /* MountainsView.swift */,
-				B1000005 /* SettingsView.swift */,
-				B1000006 /* SeasonStatsView.swift */,
-				B1000007 /* DaysView.swift */,
-				B1000008 /* DayDetailView.swift */,
-				B1000009 /* ActiveTrackerView.swift */,
+				B1000003 /* SkiLogTheme.swift */,
+				B1000004 /* Common.swift */,
+				B1000005 /* Charts.swift */,
+				B1000006 /* TrackMapView.swift */,
+				B1000007 /* SegmentDetailSheet.swift */,
+				B1000008 /* MountainPickerSheet.swift */,
+				B1000009 /* LapPanelView.swift */,
+				B100000A /* PhotoStore.swift */,
+				B100000B /* TerrainTileStore.swift */,
+				B100000C /* TrackingManager.swift */,
+				B100000D /* MainTabView.swift */,
+				B100000E /* HomeView.swift */,
+				B100000F /* MapView.swift */,
+				B1000010 /* DaysView.swift */,
+				B1000011 /* DayDetailView.swift */,
+				B1000012 /* StatsView.swift */,
+				B1000013 /* MountainsView.swift */,
+				B1000014 /* LapsView.swift */,
+				B1000015 /* LapDetailView.swift */,
+				B1000016 /* SettingsView.swift */,
+				B1000017 /* DataView.swift */,
+				B1000018 /* BackupView.swift */,
 			);
 			name = SkiLogApp;
 			path = SkiLogApp;
@@ -94,9 +184,26 @@
 		E1000005 /* SkiLogKit */ = {
 			isa = PBXGroup;
 			children = (
-				B100000A /* Models.swift */,
-				B100000B /* SkiLogRepository.swift */,
-				B100000C /* SeasonAnalytics.swift */,
+				B1000019 /* Models.swift */,
+				B100001A /* Track.swift */,
+				B100001B /* Segmenter.swift */,
+				B100001C /* Lap.swift */,
+				B100001D /* Mountains.swift */,
+				B100001E /* Seasons.swift */,
+				B100001F /* Terrain.swift */,
+				B1000020 /* ProfileSeries.swift */,
+				B1000021 /* AltitudeFuser.swift */,
+				B1000022 /* AutoStopPolicy.swift */,
+				B1000023 /* LapDetector.swift */,
+				B1000024 /* PhotoGeo.swift */,
+				B1000025 /* MergeRules.swift */,
+				B1000026 /* SkiLogRepository.swift */,
+				B1000027 /* SeasonAnalytics.swift */,
+				B1000028 /* Gpx.swift */,
+				B1000029 /* Skiz.swift */,
+				B100002A /* ZipArchive.swift */,
+				B100002B /* DataExporter.swift */,
+				B100002C /* resorts.tsv */,
 			);
 			name = SkiLogKit;
 			path = SkiLogKit;
@@ -111,6 +218,7 @@
 			buildPhases = (
 				H1000001 /* Sources */,
 				D1000001 /* Frameworks */,
+				R1000001 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -161,16 +269,47 @@
 			files = (
 				A1000001 /* AppState.swift in Sources */,
 				A1000002 /* SkiLogApp.swift in Sources */,
-				A1000003 /* MainTabView.swift in Sources */,
-				A1000004 /* MountainsView.swift in Sources */,
-				A1000005 /* SettingsView.swift in Sources */,
-				A1000006 /* SeasonStatsView.swift in Sources */,
-				A1000007 /* DaysView.swift in Sources */,
-				A1000008 /* DayDetailView.swift in Sources */,
-				A1000009 /* ActiveTrackerView.swift in Sources */,
-				A100000A /* Models.swift in Sources */,
-				A100000B /* SkiLogRepository.swift in Sources */,
-				A100000C /* SeasonAnalytics.swift in Sources */,
+				A1000003 /* SkiLogTheme.swift in Sources */,
+				A1000004 /* Common.swift in Sources */,
+				A1000005 /* Charts.swift in Sources */,
+				A1000006 /* TrackMapView.swift in Sources */,
+				A1000007 /* SegmentDetailSheet.swift in Sources */,
+				A1000008 /* MountainPickerSheet.swift in Sources */,
+				A1000009 /* LapPanelView.swift in Sources */,
+				A100000A /* PhotoStore.swift in Sources */,
+				A100000B /* TerrainTileStore.swift in Sources */,
+				A100000C /* TrackingManager.swift in Sources */,
+				A100000D /* MainTabView.swift in Sources */,
+				A100000E /* HomeView.swift in Sources */,
+				A100000F /* MapView.swift in Sources */,
+				A1000010 /* DaysView.swift in Sources */,
+				A1000011 /* DayDetailView.swift in Sources */,
+				A1000012 /* StatsView.swift in Sources */,
+				A1000013 /* MountainsView.swift in Sources */,
+				A1000014 /* LapsView.swift in Sources */,
+				A1000015 /* LapDetailView.swift in Sources */,
+				A1000016 /* SettingsView.swift in Sources */,
+				A1000017 /* DataView.swift in Sources */,
+				A1000018 /* BackupView.swift in Sources */,
+				A1000019 /* Models.swift in Sources */,
+				A100001A /* Track.swift in Sources */,
+				A100001B /* Segmenter.swift in Sources */,
+				A100001C /* Lap.swift in Sources */,
+				A100001D /* Mountains.swift in Sources */,
+				A100001E /* Seasons.swift in Sources */,
+				A100001F /* Terrain.swift in Sources */,
+				A1000020 /* ProfileSeries.swift in Sources */,
+				A1000021 /* AltitudeFuser.swift in Sources */,
+				A1000022 /* AutoStopPolicy.swift in Sources */,
+				A1000023 /* LapDetector.swift in Sources */,
+				A1000024 /* PhotoGeo.swift in Sources */,
+				A1000025 /* MergeRules.swift in Sources */,
+				A1000026 /* SkiLogRepository.swift in Sources */,
+				A1000027 /* SeasonAnalytics.swift in Sources */,
+				A1000028 /* Gpx.swift in Sources */,
+				A1000029 /* Skiz.swift in Sources */,
+				A100002A /* ZipArchive.swift in Sources */,
+				A100002B /* DataExporter.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -236,7 +375,14 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = SkiLog;
+				INFOPLIST_KEY_NSCameraUsageDescription = "SkiLog uses the camera to take ski photos and pin them on your track map.";
+				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "SkiLog uses your location in the background so your ski day keeps recording with the phone in your pocket.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "SkiLog uses GPS to record your runs, lifts, speed, vertical drop, and mountain.";
+				INFOPLIST_KEY_NSMotionUsageDescription = "SkiLog uses the barometer and motion sensor for accurate altitude fusion and fast-lap G-force.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "SkiLog saves photos you take during a ski day to your Photos library.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "SkiLog reads photos you pick to pin them along your ski track.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIBackgroundModes = location;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -244,7 +390,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ryangustafson.SkiLog;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -260,7 +406,14 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = SkiLog;
+				INFOPLIST_KEY_NSCameraUsageDescription = "SkiLog uses the camera to take ski photos and pin them on your track map.";
+				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "SkiLog uses your location in the background so your ski day keeps recording with the phone in your pocket.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "SkiLog uses GPS to record your runs, lifts, speed, vertical drop, and mountain.";
+				INFOPLIST_KEY_NSMotionUsageDescription = "SkiLog uses the barometer and motion sensor for accurate altitude fusion and fast-lap G-force.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "SkiLog saves photos you take during a ski day to your Photos library.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "SkiLog reads photos you pick to pin them along your ski track.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIBackgroundModes = location;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -268,7 +421,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ryangustafson.SkiLog;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

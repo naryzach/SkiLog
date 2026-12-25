@@ -6,42 +6,99 @@ import SkiLogKit
 #endif
 
 public final class AppState: ObservableObject {
-    @Published public var repository: SkiLogRepository
-    @Published public var activeSession: SkiSession? = nil
-    @Published public var isRecording: Bool = false
-    @Published public var liveActivity: Activity = .resting
-    @Published public var liveSpeedMps: Double = 0.0
-    @Published public var liveAltM: Double = 2200.0
-    @Published public var liveVerticalM: Double = 0.0
-    @Published public var liveRunCount: Int = 0
-    @Published public var liveDistanceM: Double = 0.0
-    @Published public var liveElapsedSeconds: Int = 0
-    @Published public var showingNewSessionSheet: Bool = false
+    public let repository: SkiLogRepository
+    public let tileStore: TerrainTileStore
+    public let photoStore: PhotoStore
+    public private(set) var tracker: TrackingManager!
 
-    private var simulationTimer: Timer? = nil
+    @Published public var selectedTab: Int = 0
+    @Published public private(set) var revision: Int = 0
+
+    private var cancellables = Set<AnyCancellable>()
 
     public init(repository: SkiLogRepository = SkiLogRepository(baseDirectory: SkiLogRepository.defaultLocation())) {
         self.repository = repository
+        self.tileStore = TerrainTileStore(baseDirectory: repository.baseDirectory)
+        self.photoStore = PhotoStore(photosDirectory: repository.photosDirectory)
+        self.tracker = TrackingManager(
+            repository: repository,
+            onSessionSaved: { [weak self] _ in
+                DispatchQueue.main.async { self?.refresh() }
+            },
+            onLapSaved: { [weak self] _ in
+                DispatchQueue.main.async { self?.refresh() }
+            }
+        )
+        self.tracker.objectWillChange
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.objectWillChange.send() }
+            }
+            .store(in: &cancellables)
     }
 
-    public var sessions: [SkiSession] {
-        repository.sessions
+    public var sessions: [SkiSession] { repository.sessions }
+    public var laps: [SkiLap] { repository.laps }
+    public var photos: [SkiPhoto] { repository.photos }
+    public var settings: AppSettings { repository.settings }
+    public var backupSettings: BackupSettings { repository.backupSettings }
+    public var unitSystem: UnitSystem { repository.settings.units }
+    public var catalog: MountainCatalog { repository.catalog }
+    public var userMountains: [Mountain] { repository.userMountains }
+
+    public var days: [DayStat] {
+        sessions.filter(\.isFinished).map { $0.toDayStat() }
     }
 
-    public var unitSystem: UnitSystem {
-        repository.unitSystem
+    public var currentSeason: Season {
+        Season.current(startMonth: settings.seasonStartMonth)
     }
 
-    public var defaultSport: String {
-        repository.defaultSport
+    public var seasons: [Season] {
+        SeasonAnalytics.seasonsPresent(days, startMonth: settings.seasonStartMonth)
+    }
+
+    public var courses: [SkiCourse] {
+        repository.courses()
+    }
+
+    public func daysIn(season: Season? = nil, mountainKey: String? = nil) -> [DayStat] {
+        days.filter { d in
+            let sOk = season == nil || Season.of(date: d.date, timeZone: d.timeZone, startMonth: settings.seasonStartMonth) == season
+            let mKey = d.mountainKey.isEmpty ? SeasonAnalytics.unknownMountainKey : d.mountainKey
+            let mOk = mountainKey == nil || mKey == mountainKey
+            return sOk && mOk
+        }
+    }
+
+    public func runsIn(season: Season? = nil, mountainKey: String? = nil) -> [(SkiSegment, SkiSession)] {
+        sessions.filter(\.isFinished).flatMap { s -> [(SkiSegment, SkiSession)] in
+            let sOk = season == nil || Season.of(date: s.startTime, timeZone: s.timeZone, startMonth: settings.seasonStartMonth) == season
+            let mKey = s.mountainKey.isEmpty ? SeasonAnalytics.unknownMountainKey : s.mountainKey
+            let mOk = mountainKey == nil || mKey == mountainKey
+            guard sOk && mOk else { return [] }
+            return s.segments.filter { $0.type == .run }.map { ($0, s) }
+        }
     }
 
     public func refresh() {
+        revision += 1
         objectWillChange.send()
     }
 
-    public func saveSession(_ session: SkiSession) {
-        repository.saveSession(session)
+    public func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        repository.updateSettings(mutate)
+        tracker.syncLapAutoOptions()
+        tracker.syncKeepScreenOn()
+        refresh()
+    }
+
+    public func updateBackupSettings(_ mutate: (inout BackupSettings) -> Void) {
+        repository.updateBackupSettings(mutate)
+        refresh()
+    }
+
+    public func saveSession(_ session: SkiSession, track: Track? = nil) {
+        repository.saveSession(session, track: track)
         refresh()
     }
 
@@ -50,97 +107,76 @@ public final class AppState: ObservableObject {
         refresh()
     }
 
-    public func updateUnitSystem(_ unit: UnitSystem) {
-        repository.updateUnitSystem(unit)
+    public func updateSessionDetails(id: String, title: String, notes: String, rating: Int, conditions: String) {
+        repository.updateSessionDetails(id: id, title: title, notes: notes, rating: rating, conditions: conditions)
         refresh()
     }
 
-    public func updateDefaultSport(_ sport: String) {
-        repository.updateDefaultSport(sport)
+    public func updateSessionMountain(id: String, mountain: Mountain?) {
+        repository.updateSessionMountain(id: id, mountain: mountain)
         refresh()
     }
 
-    public func resetToDefaults() {
-        stopTracking()
-        repository.resetToDefaults()
+    public func changeSegmentType(sessionId: String, segmentId: UUID, newType: SegmentType) {
+        repository.changeSegmentType(sessionId: sessionId, segmentId: segmentId, newType: newType)
         refresh()
     }
 
-    // MARK: - Live GPS / Simulated Tracking
+    public func reanalyzeSession(id: String) -> Bool {
+        let ok = repository.reanalyzeSession(id: id)
+        refresh()
+        return ok
+    }
 
-    public func startTracking(mountain: Mountain? = nil) {
-        let newSession = SkiSession(
-            startTime: Date(),
-            sport: defaultSport,
-            title: mountain?.name ?? "Ski Session",
-            mountain: mountain ?? SkiLogRepository.bundledMountains.first,
-            conditions: "Packed Powder"
-        )
-        self.activeSession = newSession
-        self.isRecording = true
-        self.liveActivity = .skiing
-        self.liveSpeedMps = 14.5
-        self.liveAltM = mountain?.lat != nil ? 2450.0 : 2100.0
-        self.liveVerticalM = 0.0
-        self.liveRunCount = 1
-        self.liveDistanceM = 0.0
-        self.liveElapsedSeconds = 0
+    public func mergeSessions(keepId: String, otherIds: [String]) -> MergeOutcome {
+        let res = repository.mergeSessions(keepId: keepId, otherIds: otherIds)
+        refresh()
+        return res
+    }
 
-        simulationTimer?.invalidate()
-        simulationTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            guard let self = self, self.isRecording else { return }
-            self.liveElapsedSeconds += 1
-            if self.liveActivity == .skiing {
-                self.liveVerticalM += 3.5
-                self.liveDistanceM += 15.0
-                self.liveAltM = max(1000.0, self.liveAltM - 3.5)
-                self.liveSpeedMps = Double.random(in: 12.0...22.0)
-                if self.liveVerticalM > Double(self.liveRunCount) * 500.0 {
-                    self.liveActivity = .onLift
-                    self.liveSpeedMps = 4.5
-                }
-            } else if self.liveActivity == .onLift {
-                self.liveAltM += 4.0
-                self.liveDistanceM += 4.5
-                self.liveSpeedMps = 4.5
-                if self.liveAltM >= 2400.0 {
-                    self.liveActivity = .skiing
-                    self.liveRunCount += 1
-                }
-            }
-        }
+    public func undoMerge(_ token: MergeUndoToken) {
+        repository.undoMerge(token)
         refresh()
     }
 
-    public func stopTracking() {
-        simulationTimer?.invalidate()
-        simulationTimer = nil
-        isRecording = false
+    public func addPhoto(_ photo: SkiPhoto) {
+        repository.addPhoto(photo)
+        refresh()
+    }
 
-        if var session = activeSession {
-            session.endTime = Date()
-            session.stats = SessionStats(
-                runCount: max(1, liveRunCount),
-                liftCount: max(1, liveRunCount),
-                climbCount: 0,
-                distanceM: liveDistanceM,
-                verticalM: liveVerticalM,
-                liftVerticalM: liveVerticalM,
-                topSpeed: 23.5,
-                avgSpeed: 11.8,
-                maxAlt: 2450.0,
-                minAlt: max(1000.0, liveAltM),
-                runMs: Int64(liveElapsedSeconds) * 600,
-                liftMs: Int64(liveElapsedSeconds) * 400,
-                restMs: 0,
-                elapsedMs: Int64(liveElapsedSeconds) * 1000,
-                longestRunM: liveDistanceM / Double(max(1, liveRunCount)),
-                biggestDropM: liveVerticalM / Double(max(1, liveRunCount)),
-                steepestDeg: 32.0
-            )
-            repository.saveSession(session)
-            activeSession = nil
-        }
+    public func updatePhotoCaption(id: Int64, caption: String) {
+        repository.updatePhotoCaption(id: id, caption: caption)
+        refresh()
+    }
+
+    public func deletePhoto(id: Int64) {
+        repository.deletePhoto(id: id)
+        refresh()
+    }
+
+    public func renameCourse(lapIds: Set<Int64>, name: String) {
+        repository.renameCourse(lapIds: lapIds, name: name)
+        refresh()
+    }
+
+    public func deleteLap(id: Int64) {
+        repository.deleteLap(id: id)
+        refresh()
+    }
+
+    public func addCustomMountain(name: String, lat: Double, lon: Double) -> Mountain {
+        let m = repository.addCustomMountain(name: name, lat: lat, lon: lon)
+        refresh()
+        return m
+    }
+
+    public func removeUserMountain(key: String) {
+        repository.removeUserMountain(key: key)
+        refresh()
+    }
+
+    public func eraseAll() {
+        repository.eraseAll()
         refresh()
     }
 }

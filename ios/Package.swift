@@ -17,7 +17,10 @@ let package = Package(
         .target(
             name: "SkiLogKit",
             dependencies: [],
-            path: "Sources/SkiLogKit"
+            path: "Sources/SkiLogKit",
+            resources: [
+                .process("Resources/resorts.tsv")
+            ]
         ),
         .testTarget(
             name: "SkiLogKitTests",

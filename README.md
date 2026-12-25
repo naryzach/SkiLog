@@ -131,3 +131,7 @@ GPS fix a second is up to the phone (the app asks for the maximum and shows what
 motion sensor's G-force were only seen on the emulator. The self-signed certificate pinning is covered by unit tests against a local HTTPS test server, but an
 upload to a real NAS over HTTPS, and the folder (Drive etc.) backup, use code carried over from IronLog / Gas Tracker and were not
 re-run here.
+
+## iOS App
+
+The native Swift / SwiftUI iOS app lives in [`ios/`](ios/README.md) with unified Forgejo CI and release workflows.

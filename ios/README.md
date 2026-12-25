@@ -1,29 +1,23 @@
-# SkiLog-Swift
+# SkiLog (iOS)
 
-Native iOS (Swift / SwiftUI) version of the Android SkiLog ski and snowboard tracker.
+Native iOS (Swift / SwiftUI) app for SkiLog, brought to parity with Android SkiLog v1.1.6 and consolidated under `ios/` in this repository.
 
-## Overview
-SkiLog-Swift provides an ad-free, privacy-first ski and snowboard tracking application with automatic run and lift detection, vertical drop calculation, and season statistics.
-
-### Key Capabilities
-- **Day & Outing Log**: Timeline of all ski days with resort badges, snow conditions, total vertical descent, run counts, top speeds, and duration.
-- **Live Digital Tracker HUD**: Real-time speedometer gauge, current altitude, live activity state (Skiing, Lift, Resting), run counter, and elapsed stopwatch.
-- **Resort Catalog**: Directory of top ski destinations across North America, Europe, and Asia with GPS coordinates and visit history.
-- **Season Analytics**: Swift Charts displaying vertical drop progression and resort breakdown alongside season milestone trophies (10,000 Vertical Drop Club, 50+ mph Speed Demon).
-- **Flexible Units**: Instant switching between Imperial (mph, ft, mi) and Metric (km/h, m, km).
-- **Offline & Atomic Persistence**: Robust local JSON storage without accounts or trackers required.
-
-## Architecture
-- `SkiLogKit`: Domain calculations, unit conversions, resort models, and JSON persistence (`SkiLogRepository`).
-- `SkiLogApp`: Modern SwiftUI application for iOS 16+.
+## Highlights
+- **Alpine Theme & Equal-Height Layout**: Cool-slate / alpine-blue Light & Dark palette (`#1565C0` / `#7DB8FF`), tabular numerals, flat tinted `AppCard` surfaces, and equal-height `StatGrid` tiles across every screen.
+- **4-Tab Navigation**: `Ski` / `Board` (adapts to sport), `Days`, `Stats`, `Mountains`, with Trail Map and Settings in the top bar.
+- **Live GPS & Barometer Tracking**: CoreLocation background tracking, `AltitudeFuser` barometer/GPS fusion, real-time `Segmenter` (`LOW`/`NORMAL`/`HIGH`), `AutoStopPolicy`, and crash/interrupted-day recovery.
+- **Fast Laps**: `LapDetector` with lift-aware arming, downhill confirmation, splits (25/50/75/100%), course grouping, and comparison charts.
+- **Interactive Maps & Photos**: 4 map styles (Clean, Trails w/ OpenSnowMap, Topo, Satellite), viewport preservation on live updates, speed-colored runs, EXIF/track-interpolated map photo pins, and `SegmentDetailSheet` with chart-scrubbing map cursor dot.
+- **Days, Mountains & Stats**: Season-grouped days with safer multi-day merging (`MergeRules` + Undo), bundled 1,549-resort catalog + custom/OSM lookup, multi-day mountain heatmaps, GPX/`.skiz`/`.zip` import & export, and WebDAV/folder backup.
 
 ## Building & Testing
-### Command Line SPM
-```bash
-swift test
-```
 
-### Xcode Build
 ```bash
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun xcodebuild -project SkiLog.xcodeproj -scheme SkiLog -destination "generic/platform=iOS" -configuration Release build
+# Run unit tests
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
+
+# Build iOS Release app
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun xcodebuild \
+  -project SkiLog.xcodeproj -scheme SkiLog -configuration Release \
+  -destination "generic/platform=iOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
 ```

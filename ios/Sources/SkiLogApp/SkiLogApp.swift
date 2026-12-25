@@ -4,15 +4,14 @@ import SkiLogKit
 #endif
 
 @main
-public struct SkiLogApp: App {
+struct SkiLogApp: App {
     @StateObject private var appState = AppState()
 
-    public init() {}
-
-    public var body: some Scene {
+    var body: some Scene {
         WindowGroup {
             MainTabView()
                 .environmentObject(appState)
+                .skiLogTheme(appState.settings.theme)
         }
     }
 }
