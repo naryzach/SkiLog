@@ -15,9 +15,21 @@ public struct MapView: View {
     @State private var terrainStyle: TerrainStyle = .trails
     @State private var isCached = false
     @State private var caching = false
-    @State private var showPicker = false
+    /// One sheet at a time.
+    private enum MapSheet: Identifiable {
+        case picker
+        case photo(SkiPhoto)
+
+        var id: String {
+            switch self {
+            case .picker: return "picker"
+            case .photo(let photo): return "photo \(photo.id)"
+            }
+        }
+    }
+
+    @State private var sheet: MapSheet? = nil
     @State private var recenterTrigger = 0
-    @State private var viewingPhoto: SkiPhoto? = nil
     @State private var showingCamera = false
     @State private var cameraLaunchedAtMs: Int64 = 0
     @State private var toastMessage: String? = nil
@@ -74,7 +86,7 @@ public struct MapView: View {
                 tileStore: appState.tileStore,
                 height: nil,
                 photoPins: photoPins,
-                onPhotoClick: { pid in viewingPhoto = livePhotos.first { $0.id == pid } },
+                onPhotoClick: { pid in sheet = livePhotos.first { $0.id == pid }.map { .photo($0) } },
                 currentLocation: currentLoc,
                 currentBearing: tr.bearing.isNaN ? nil : tr.bearing,
                 terrainBounds: bounds,
@@ -101,6 +113,7 @@ public struct MapView: View {
                             .shadow(radius: 4, y: 2)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Take a photo")
                 }
 
                 if currentLoc != nil {
@@ -116,6 +129,7 @@ public struct MapView: View {
                             .shadow(radius: 4, y: 2)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Show where I am")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -185,7 +199,7 @@ public struct MapView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Button { showPicker = true } label: {
+                Button { sheet = .picker } label: {
                     HStack(spacing: 4) {
                         Text(mountain?.name ?? "Resort Map")
                             .font(.system(size: 16, weight: .bold))
@@ -202,6 +216,7 @@ public struct MapView: View {
                     if isCached {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundColor(p.good)
+                            .accessibilityLabel("Saved for offline use")
                     } else if caching {
                         ProgressView()
                     } else {
@@ -217,29 +232,31 @@ public struct MapView: View {
             }
         }
         .onAppear { resolveInitialMountain() }
-        .sheet(isPresented: $showPicker) {
-            MountainPickerSheet(
-                catalog: appState.catalog,
-                nearLat: currentLoc?.0,
-                nearLon: currentLoc?.1,
-                allowNone: false,
-                onAddCustom: { name, lat, lon in appState.addCustomMountain(name: name, lat: lat, lon: lon) },
-                onPick: { picked in
-                    if let m = picked { selectMountain(m) }
-                }
-            )
-        }
-        .sheet(item: $viewingPhoto) { photo in
-            PhotoViewerSheet(
-                photo: photo,
-                photoStore: appState.photoStore,
-                units: u,
-                onUpdateCaption: { appState.updatePhotoCaption(id: photo.id, caption: $0) },
-                onRemove: { appState.deletePhoto(id: photo.id) }
-            )
+        .sheet(item: $sheet) { open in
+            switch open {
+            case .picker:
+                MountainPickerSheet(
+                    catalog: appState.catalog,
+                    nearLat: currentLoc?.0,
+                    nearLon: currentLoc?.1,
+                    allowNone: false,
+                    onAddCustom: { name, lat, lon in appState.addCustomMountain(name: name, lat: lat, lon: lon) },
+                    onPick: { picked in
+                        if let m = picked { selectMountain(m) }
+                    }
+                )
+            case .photo(let photo):
+                PhotoViewerSheet(
+                    photo: photo,
+                    photoStore: appState.photoStore,
+                    units: u,
+                    onUpdateCaption: { appState.updatePhotoCaption(id: photo.id, caption: $0) },
+                    onRemove: { appState.deletePhoto(id: photo.id) }
+                )
+            }
         }
         #if canImport(UIKit)
-        .sheet(isPresented: $showingCamera) {
+        .fullScreenCover(isPresented: $showingCamera) {
             CameraCaptureSheet(
                 onImage: { img in
                     showingCamera = false
@@ -247,10 +264,13 @@ public struct MapView: View {
                        let pinned = appState.photoStore.pinImage(img, sessionId: sid, launchedAtMs: cameraLaunchedAtMs, track: tr.snapshotTrack(), lastFix: tr.lastFixLocation) {
                         appState.addPhoto(pinned)
                         showToast("Photo added to the map")
+                    } else {
+                        showToast("The photo could not be added.")
                     }
                 },
                 onCancel: { showingCamera = false }
             )
+            .ignoresSafeArea()
         }
         #endif
     }

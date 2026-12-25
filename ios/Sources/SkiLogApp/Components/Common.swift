@@ -6,42 +6,39 @@ import SkiLogKit
 // MARK: - Formatting helpers (mirroring Android Fmt)
 
 public enum Fmt {
-    public static func date(_ ms: Int64, timeZone: TimeZone = .current) -> String {
+    /// Making a formatter is slow, and the live screen and the lists need many. Only used on the main thread.
+    private static var formatters: [String: DateFormatter] = [:]
+
+    private static func formatter(_ kind: String, _ timeZone: TimeZone, _ setUp: (DateFormatter) -> Void) -> DateFormatter {
+        let key = kind + timeZone.identifier
+        if let known = formatters[key] { return known }
         let df = DateFormatter()
-        df.dateStyle = .medium
-        df.timeStyle = .none
         df.timeZone = timeZone
-        return df.string(from: Date(timeIntervalSince1970: Double(ms) / 1000.0))
+        setUp(df)
+        formatters[key] = df
+        return df
+    }
+
+    private static func date(ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000.0) }
+
+    public static func date(_ ms: Int64, timeZone: TimeZone = .current) -> String {
+        formatter("date", timeZone) { $0.dateStyle = .medium; $0.timeStyle = .none }.string(from: date(ms: ms))
     }
 
     public static func time(_ ms: Int64, timeZone: TimeZone = .current) -> String {
-        let df = DateFormatter()
-        df.dateStyle = .none
-        df.timeStyle = .short
-        df.timeZone = timeZone
-        return df.string(from: Date(timeIntervalSince1970: Double(ms) / 1000.0))
+        formatter("time", timeZone) { $0.dateStyle = .none; $0.timeStyle = .short }.string(from: date(ms: ms))
     }
 
     public static func fullDate(_ date: Date, timeZone: TimeZone = .current) -> String {
-        let df = DateFormatter()
-        df.dateStyle = .full
-        df.timeStyle = .none
-        df.timeZone = timeZone
-        return df.string(from: date)
+        formatter("full", timeZone) { $0.dateStyle = .full; $0.timeStyle = .none }.string(from: date)
     }
 
     public static func shortDay(_ date: Date, timeZone: TimeZone = .current) -> String {
-        let df = DateFormatter()
-        df.dateFormat = "MMM d"
-        df.timeZone = timeZone
-        return df.string(from: date)
+        formatter("day", timeZone) { $0.setLocalizedDateFormatFromTemplate("MMM d") }.string(from: date)
     }
 
     public static func month(_ date: Date, timeZone: TimeZone = .current) -> String {
-        let df = DateFormatter()
-        df.dateFormat = "MMM"
-        df.timeZone = timeZone
-        return df.string(from: date).uppercased()
+        formatter("month", timeZone) { $0.setLocalizedDateFormatFromTemplate("MMM") }.string(from: date).uppercased()
     }
 
     public static func dayOfMonth(_ date: Date, timeZone: TimeZone = .current) -> String {
@@ -77,6 +74,26 @@ public enum Fmt {
 
     public static func count(_ n: Int, _ noun: String) -> String {
         "\(n) \(noun)\(n == 1 ? "" : "s")"
+    }
+}
+
+/// Keeps the last result of something slow that a view needs each time it is drawn.
+final class Memo<Key: Equatable, Value> {
+    private var key: Key?
+    private var value: Value?
+
+    func callAsFunction(_ key: Key, _ make: () -> Value) -> Value {
+        if let value, self.key == key { return value }
+        let made = make()
+        self.key = key
+        value = made
+        return made
+    }
+}
+
+public enum Keyboard {
+    public static func close() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 }
 
@@ -478,14 +495,28 @@ public struct FilterChipButton: View {
                 .font(.system(size: 13, weight: selected ? .semibold : .medium))
                 .foregroundColor(selected ? p.onPrimaryContainer : p.onSurfaceVariant)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.vertical, 8)
                 .background(selected ? p.primaryContainer : p.surfaceContainer)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
+
+extension View {
+    /// Follows a finger across a chart. A drag up or down still scrolls the page.
+    func scrubbing(_ moved: @escaping (CGFloat) -> Void, ended: @escaping () -> Void = {}) -> some View {
+        contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 15)
+                    .onChanged { moved($0.location.x) }
+                    .onEnded { _ in ended() }
+            )
+            .simultaneousGesture(SpatialTapGesture().onEnded { moved($0.location.x) })
+    }
+}
 
 public extension View {
     @ViewBuilder

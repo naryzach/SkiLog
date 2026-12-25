@@ -14,8 +14,11 @@ public struct BackupView: View {
     @State private var webDavPassword = ""
     @State private var webDavFolder = "SkiLog"
     @State private var showingFolderPicker = false
-    @State private var busyText: String? = nil
     @State private var notice: (String, Bool)? = nil
+    /// The certificate of a server that nobody vouches for, waiting for the user's decision.
+    @State private var certificate: String? = nil
+    @State private var found: [BackupFile]? = nil
+    @State private var restoring: BackupFile? = nil
 
     public init() {}
 
@@ -24,12 +27,7 @@ public struct BackupView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if let busy = busyText {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text(busy).font(.system(size: 13, weight: .semibold)).foregroundColor(p.onSurface)
-                    }
-                }
+                if let job = appState.job { JobRow(job) }
 
                 if let (text, isErr) = notice {
                     AppCard(radius: 14, color: isErr ? p.errorContainer : p.secondaryContainer) {
@@ -55,11 +53,11 @@ public struct BackupView: View {
                                 let statusLine: String = {
                                     if !b.isConfigured { return "Choose a destination below." }
                                     if b.lastBackupAt == 0 { return "No backup has run yet." }
-                                    return "Last: \(Fmt.dateTime(b.lastBackupAt)) — \(b.lastBackupMessage)"
+                                    return "\(b.lastBackupOk ? "Last backup" : "Failed on") \(Fmt.dateTime(b.lastBackupAt)). \(b.lastBackupMessage)"
                                 }()
                                 Text(statusLine)
                                     .font(.system(size: 12))
-                                    .foregroundColor((b.isConfigured && !b.lastBackupOk) ? p.error : p.onSurfaceVariant)
+                                    .foregroundColor((b.isConfigured && b.lastBackupAt > 0 && !b.lastBackupOk) ? p.error : p.onSurfaceVariant)
                             }
                         }
 
@@ -72,15 +70,16 @@ public struct BackupView: View {
                                     .foregroundColor(p.onPrimary)
                                     .padding(.horizontal, 16)
                                     .padding(.vertical, 9)
-                                    .background(b.isConfigured && busyText == nil ? p.primary : p.outline)
+                                    .background(b.isConfigured && appState.job == nil ? p.primary : p.outline)
                                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             }
                             .buttonStyle(.plain)
-                            .disabled(!b.isConfigured || busyText != nil)
+                            .disabled(!b.isConfigured || appState.job != nil)
 
                             if b.isConfigured {
                                 Button("Turn off") {
                                     appState.updateBackupSettings { $0.target = .none }
+                                    found = nil
                                 }
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundColor(p.error)
@@ -127,7 +126,8 @@ public struct BackupView: View {
 
                 if editingTarget == .webdav {
                     VStack(alignment: .leading, spacing: 8) {
-                        TextField("Server address (https://nas.local:5006/backups)", text: $webDavUrl)
+                        TextField("https://nas.example.com:8443", text: $webDavUrl)
+                            .accessibilityLabel("Server address")
                             .textFieldStyle(.roundedBorder)
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
@@ -141,9 +141,10 @@ public struct BackupView: View {
                         TextField("Folder on server", text: $webDavFolder)
                             .textFieldStyle(.roundedBorder)
                             .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
 
                         if webDavUrl.lowercased().hasPrefix("http://") {
-                            Text("This address isn't encrypted (http). Prefer https if your NAS supports it.")
+                            Text("This address isn't encrypted (http), so your password could be read on the way. Use https.")
                                 .font(.system(size: 12))
                                 .foregroundColor(p.error)
                         }
@@ -156,11 +157,11 @@ public struct BackupView: View {
                                 .foregroundColor(p.onPrimary)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 44)
-                                .background(webDavUrl.isEmpty || busyText != nil ? p.outline : p.primary)
+                                .background(webDavUrl.isEmpty || appState.job != nil ? p.outline : p.primary)
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        .disabled(webDavUrl.isEmpty || busyText != nil)
+                        .disabled(webDavUrl.isEmpty || appState.job != nil)
                     }
                     .padding(.leading, 8)
                 }
@@ -195,27 +196,66 @@ public struct BackupView: View {
                         .padding(14)
                     }
                 }
+                if b.auto != .off {
+                    Text("iOS doesn't let an app start by itself at a set time. SkiLog makes the backup when a day is saved or when you open it.")
+                        .font(.system(size: 12))
+                        .foregroundColor(p.onSurfaceVariant)
+                }
+                Text("A backup has every day with its GPS points, your laps, mountains and settings. Photos are not in it.")
+                    .font(.system(size: 12))
+                    .foregroundColor(p.onSurfaceVariant)
+
+                if b.isConfigured {
+                    SectionTitle("Restore")
+                    restoreList
+                }
             }
             .padding(16)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(p.background.ignoresSafeArea())
+        .alert("Trust this server?", isPresented: Binding(get: { certificate != nil }, set: { if !$0 { certificate = nil } }), presenting: certificate) { print in
+            Button("Trust it") { testAndSaveWebDav(trusting: print) }
+            Button("Cancel", role: .cancel) {}
+        } message: { print in
+            Text("Nobody vouches for its certificate, which is normal for a home server. Only go on if this is your server's fingerprint:\n\n\(print)")
+        }
+        .confirmationDialog(
+            restoring.map { "Backup from \($0.label)" } ?? "",
+            isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } }),
+            titleVisibility: .visible,
+            presenting: restoring
+        ) { file in
+            Button("Add the days that are missing here") { restore(file, .merge) }
+            Button("Replace everything", role: .destructive) { restore(file, .replace) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Replacing deletes all days on this phone first.")
+        }
         .navigationTitle("Backup")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             editingTarget = b.target == .webdav ? .webdav : .folder
             webDavUrl = b.webDavUrl
             webDavUser = b.webDavUser
-            webDavPassword = b.webDavPassword
+            webDavPassword = appState.backups.password
             webDavFolder = b.webDavFolder.isEmpty ? "SkiLog" : b.webDavFolder
         }
         .fileImporter(isPresented: $showingFolderPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { res in
-            if case .success(let urls) = res, let folder = urls.first {
+            do {
+                guard let folder = try res.get().first else { return }
+                let bookmark = try FolderDestination.bookmark(for: folder)
                 appState.updateBackupSettings {
                     $0.target = .folder
-                    $0.folderPath = folder.path
+                    $0.folderBookmark = bookmark
+                    $0.folderPath = ""
                     $0.folderLabel = folder.lastPathComponent
+                    $0.lastFingerprint = ""
                 }
-                notice = ("Backup folder set to \(folder.lastPathComponent).", false)
+                found = nil
+                notice = ("Backups go to \(folder.lastPathComponent) now.", false)
+            } catch {
+                notice = ("That folder can't be used. \(error.localizedDescription)", true)
             }
         }
     }
@@ -255,100 +295,122 @@ public struct BackupView: View {
         .buttonStyle(.plain)
     }
 
-    private func testAndSaveWebDav() {
-        let trimmed = webDavUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed) else {
-            notice = ("Enter a valid WebDAV server URL.", true)
-            return
-        }
-        busyText = "Testing WebDAV connection…"
-        Task {
-            var req = URLRequest(url: url, timeoutInterval: 15)
-            req.httpMethod = "OPTIONS"
-            if !webDavUser.isEmpty {
-                let cred = Data("\(webDavUser):\(webDavPassword)".utf8).base64EncodedString()
-                req.setValue("Basic \(cred)", forHTTPHeaderField: "Authorization")
+    // MARK: - Restoring
+
+    @ViewBuilder private var restoreList: some View {
+        if let found {
+            if found.isEmpty {
+                Text("There are no backups yet.")
+                    .font(.system(size: 13))
+                    .foregroundColor(p.onSurfaceVariant)
             }
-            do {
-                let (_, resp) = try await URLSession.shared.data(for: req)
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                await MainActor.run {
-                    busyText = nil
-                    if (200...399).contains(code) || code == 405 {
-                        appState.updateBackupSettings {
-                            $0.target = .webdav
-                            $0.webDavUrl = trimmed
-                            $0.webDavUser = webDavUser
-                            $0.webDavPassword = webDavPassword
-                            $0.webDavFolder = webDavFolder.isEmpty ? "SkiLog" : webDavFolder
+            ForEach(found) { file in
+                Button { restoring = file } label: {
+                    AppCard(radius: 14) {
+                        HStack {
+                            Text(file.label)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(p.onSurface)
+                            Spacer()
+                            Text(ByteCountFormatter.string(fromByteCount: file.sizeBytes, countStyle: .file))
+                                .font(.system(size: 12))
+                                .foregroundColor(p.onSurfaceVariant)
                         }
-                        notice = ("Connected and saved WebDAV backup target.", false)
-                    } else {
-                        notice = ("Server responded with HTTP \(code).", true)
+                        .padding(14)
                     }
                 }
+                .buttonStyle(.plain)
+                .disabled(appState.job != nil)
+            }
+        } else {
+            Button {
+                showBackups()
+            } label: {
+                Label("Show the backups", systemImage: "clock.arrow.circlepath")
+            }
+            .buttonStyle(.bordered)
+            .disabled(appState.job != nil)
+        }
+    }
+
+    private func showBackups() {
+        Task {
+            do {
+                found = try await appState.run("Looking for backups…") { [backups = appState.backups] in try await backups.list() }
             } catch {
-                await MainActor.run {
-                    busyText = nil
-                    notice = ("Connection failed: \(error.localizedDescription)", true)
+                notice = (BackupService.reason(error), true)
+            }
+        }
+    }
+
+    private func restore(_ file: BackupFile, _ mode: ImportMode) {
+        if mode == .replace, appState.tracker.isActive || appState.tracker.status == .interrupted {
+            notice = ("A day is being recorded. Finish it before you replace everything.", true)
+            return
+        }
+        Task {
+            do {
+                let report = try await appState.run("Restoring…") { [backups = appState.backups] in
+                    try await backups.restore(file, mode: mode)
                 }
+                notice = (report.text, false)
+            } catch {
+                notice = ("Nothing was restored. \(BackupService.reason(error))", true)
+            }
+        }
+    }
+
+    // MARK: - Setting up and backing up
+
+    private func testAndSaveWebDav(trusting: String? = nil) {
+        Keyboard.close()
+        notice = nil
+        var settings = appState.backupSettings
+        let address = webDavUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A certificate that was accepted for one server says nothing about another one.
+        settings.trustedCertSha256 = trusting ?? (address == settings.webDavUrl ? settings.trustedCertSha256 : "")
+        settings.target = .webdav
+        settings.webDavUrl = address
+        settings.webDavUser = webDavUser.trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.webDavFolder = webDavFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.lastFingerprint = ""
+        let password = webDavPassword
+        Task {
+            do {
+                let label = try await appState.run("Trying the server…") { [backups = appState.backups, settings] in
+                    let place = try backups.destination(for: settings, password: password)
+                    try await place.check()
+                    return place.label
+                }
+                guard appState.backups.setPassword(password) else {
+                    notice = ("The connection works, but the password could not be stored in the keychain.", true)
+                    return
+                }
+                appState.updateBackupSettings { [settings] in $0 = settings }
+                found = nil
+                notice = ("Connected. Backups go to \(label).", false)
+            } catch BackupError.certificate(let reason) {
+                do {
+                    let address = try WebDavDestination.parse(settings.webDavUrl)
+                    certificate = try await PinnedTls.fetchFingerprint(of: address)
+                } catch {
+                    notice = (reason, true)
+                }
+            } catch {
+                notice = (BackupService.reason(error), true)
             }
         }
     }
 
     private func runBackupNow() {
-        let b = appState.backupSettings
-        busyText = "Creating backup…"
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd-HHmm"
-        let fname = "skilog-backup-\(df.string(from: Date())).zip"
-
+        notice = nil
         Task {
             do {
-                let zipData = try DataManager.makeBackupZip(repository: appState.repository)
-                if b.target == .folder {
-                    let dir = URL(fileURLWithPath: b.folderPath)
-                    let dest = dir.appendingPathComponent(fname)
-                    try zipData.write(to: dest, options: .atomic)
-                } else if b.target == .webdav {
-                    let base = b.webDavUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                    let folder = b.webDavFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                    let targetStr = folder.isEmpty ? "\(base)/\(fname)" : "\(base)/\(folder)/\(fname)"
-                    guard let url = URL(string: targetStr) else { throw URLError(.badURL) }
-                    var req = URLRequest(url: url, timeoutInterval: 30)
-                    req.httpMethod = "PUT"
-                    req.httpBody = zipData
-                    if !b.webDavUser.isEmpty {
-                        let cred = Data("\(b.webDavUser):\(b.webDavPassword)".utf8).base64EncodedString()
-                        req.setValue("Basic \(cred)", forHTTPHeaderField: "Authorization")
-                    }
-                    let (_, resp) = try await URLSession.shared.data(for: req)
-                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                    guard (200...299).contains(code) else {
-                        throw NSError(domain: "WebDAV", code: code, userInfo: [NSLocalizedDescriptionKey: "HTTP \(code)"])
-                    }
-                }
-                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-                await MainActor.run {
-                    busyText = nil
-                    appState.updateBackupSettings {
-                        $0.lastBackupAt = nowMs
-                        $0.lastBackupOk = true
-                        $0.lastBackupMessage = "Saved \(fname)"
-                    }
-                    notice = ("Backup saved: \(fname)", false)
-                }
+                _ = try await appState.run("Backing up…") { [backups = appState.backups] in try await backups.run() }
+                found = nil
+                notice = ("The backup is saved.", false)
             } catch {
-                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-                await MainActor.run {
-                    busyText = nil
-                    appState.updateBackupSettings {
-                        $0.lastBackupAt = nowMs
-                        $0.lastBackupOk = false
-                        $0.lastBackupMessage = error.localizedDescription
-                    }
-                    notice = ("Backup failed: \(error.localizedDescription)", true)
-                }
+                notice = (BackupService.reason(error), true)
             }
         }
     }

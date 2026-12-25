@@ -18,16 +18,54 @@ public struct DayDetailView: View {
     @State private var showRests = false
     @State private var scrubTimeMs: Int64? = nil
 
-    @State private var openedSegment: (SkiSegment, Int)? = nil
-    @State private var viewingPhoto: SkiPhoto? = nil
-    @State private var editingDetails = false
-    @State private var pickingMountain = false
-    @State private var mergingSheet = false
+    /// One sheet at a time. Two of them can't take turns: iOS drops the second one while the first still closes.
+    private enum DaySheet: Identifiable {
+        case segment(SkiSegment, Int)
+        case photo(SkiPhoto)
+        case details
+        case mountain
+        case merge
+        case share(URL)
+
+        var id: String {
+            switch self {
+            case .segment(let seg, _): return seg.id.uuidString
+            case .photo(let photo): return "photo \(photo.id)"
+            case .details: return "details"
+            case .mountain: return "mountain"
+            case .merge: return "merge"
+            case .share(let url): return url.path
+            }
+        }
+    }
+
+    /// What the map and the chart show. Working it out takes too long to do for each redraw.
+    private struct Drawing {
+        let lines: [MapLine]
+        let bounds: TerrainBounds
+    }
+
+    private struct DrawingKey: Equatable {
+        let segments: [SkiSegment]
+        let points: Int
+        let palette: SkiLogPalette
+    }
+
+    private struct SeriesKey: Equatable {
+        let points: Int
+        let start: Int64?
+        let speed: Bool
+        let units: UnitSystem
+    }
+
+    @State private var sheet: DaySheet? = nil
+    @State private var drawing = Memo<DrawingKey, Drawing>()
+    @State private var profile = Memo<SeriesKey, ProfileSeries>()
     @State private var confirmReanalyze = false
     @State private var confirmDelete = false
     @State private var openedMountainKey: String? = nil
     @State private var openedLapId: Int64? = nil
-    @State private var shareGpxURL: URL? = nil
+    @State private var problem: String? = nil
     @State private var undoToken: MergeUndoToken? = nil
     @State private var bannerText: String? = nil
 
@@ -74,7 +112,7 @@ public struct DayDetailView: View {
                                 if !s.mountainKey.isEmpty {
                                     openedMountainKey = s.mountainKey
                                 } else {
-                                    pickingMountain = true
+                                    sheet = .mountain
                                 }
                             } label: {
                                 HStack(spacing: 5) {
@@ -135,15 +173,19 @@ public struct DayDetailView: View {
 
                         // 4. Interactive Map + Speed Color Toggle + Chart-Synced Scrub Dot
                         if let t = track, !t.isEmpty {
-                            let mapLines = buildMapLines(track: t, segments: s.segments, palette: p)
+                            let drawn = drawing(DrawingKey(segments: s.segments, points: t.count, palette: p)) {
+                                Drawing(
+                                    lines: buildMapLines(track: t, segments: s.segments, palette: p),
+                                    bounds: TerrainBounds.overview(
+                                        minLat: t.lat.min() ?? 0, maxLat: t.lat.max() ?? 0,
+                                        minLon: t.lon.min() ?? 0, maxLon: t.lon.max() ?? 0
+                                    )
+                                )
+                            }
                             let markers = [
                                 MapMarker(lat: t.lat.first!, lon: t.lon.first!, color: p.mapStart),
                                 MapMarker(lat: t.lat.last!, lon: t.lon.last!, color: p.mapEnd)
                             ]
-                            let bounds = TerrainBounds.overview(
-                                minLat: t.lat.min() ?? 0, maxLat: t.lat.max() ?? 0,
-                                minLon: t.lon.min() ?? 0, maxLon: t.lon.max() ?? 0
-                            )
                             let pins: [MapPhotoPin] = photos.map { ph in
                                 #if canImport(UIKit)
                                 MapPhotoPin(id: ph.id, lat: ph.lat, lon: ph.lon, thumbnail: appState.photoStore.thumbnail(for: ph, maxPixel: 128))
@@ -157,17 +199,17 @@ public struct DayDetailView: View {
 
                             SectionTitle("Map")
                             TrackMapView(
-                                lines: mapLines,
+                                lines: drawn.lines,
                                 tileStore: appState.tileStore,
                                 height: 280,
                                 markers: markers,
                                 photoPins: pins,
-                                onPhotoClick: { pid in viewingPhoto = photos.first { $0.id == pid } },
+                                onPhotoClick: { pid in sheet = photos.first { $0.id == pid }.map { .photo($0) } },
                                 onLineClick: { segIdx in openSegmentByIdx(segIdx, in: s) },
                                 cursorLocation: cursorLoc,
                                 colorBySpeed: mapBySpeed,
                                 topSpeed: max(st.topSpeed, 8.0),
-                                terrainBounds: bounds,
+                                terrainBounds: drawn.bounds,
                                 terrainStyle: terrainStyle,
                                 onStyleChange: { terrainStyle = $0 },
                                 units: u
@@ -190,9 +232,11 @@ public struct DayDetailView: View {
                                 .foregroundColor(p.onSurfaceVariant)
 
                             // 5. "Through the day" ProfileChart (Altitude / Speed + shaded bands)
-                            let series = profileSpeed
-                                ? Profiles.speed(track: t) { Units.speedValue(mps: $0, system: u) }
-                                : Profiles.altitude(track: t) { Units.heightValue(m: $0, system: u) }
+                            let series = profile(SeriesKey(points: t.count, start: t.t.first, speed: profileSpeed, units: u)) {
+                                profileSpeed
+                                    ? Profiles.speed(track: t) { Units.speedValue(mps: $0, system: u) }
+                                    : Profiles.altitude(track: t) { Units.heightValue(m: $0, system: u) }
+                            }
                             let bands = s.segments.filter { $0.type != .rest }.map {
                                 ProfileBand(startTime: $0.startTimeMs, endTime: $0.endTimeMs, color: p.color(for: $0.type), id: $0.idx)
                             }
@@ -234,7 +278,7 @@ public struct DayDetailView: View {
                                 .foregroundColor(p.onSurface)
                                 .padding(.top, 6)
                             PhotoStripView(photos: photos, photoStore: appState.photoStore, timeZone: zone) { ph in
-                                viewingPhoto = ph
+                                sheet = .photo(ph)
                             }
                         }
 
@@ -247,7 +291,8 @@ public struct DayDetailView: View {
                             Text("Show rests")
                                 .font(.system(size: 12))
                                 .foregroundColor(p.onSurfaceVariant)
-                            Toggle("", isOn: $showRests)
+                                .accessibilityHidden(true)
+                            Toggle("Show rests", isOn: $showRests)
                                 .labelsHidden()
                                 .tint(p.primary)
                         }
@@ -312,11 +357,22 @@ public struct DayDetailView: View {
                                 withAnimation { undoToken = nil; bannerText = nil }
                             }
                             .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(p.primary)
+                            .foregroundColor(p.inverseOnSurface)
+                            .underline()
                         }
+                        Button {
+                            withAnimation { undoToken = nil; bannerText = nil }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(p.inverseOnSurface.opacity(0.75))
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Close")
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 8)
                     .background(p.inverseSurface)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .padding(16)
@@ -329,11 +385,12 @@ public struct DayDetailView: View {
                     ShareLink(item: summaryText(s, units: u)) {
                         Image(systemName: "square.and.arrow.up")
                     }
+                    .accessibilityLabel("Share")
                     Menu {
-                        Button { editingDetails = true } label: {
+                        Button { sheet = .details } label: {
                             Label("Edit notes & rating", systemImage: "pencil")
                         }
-                        Button { pickingMountain = true } label: {
+                        Button { sheet = .mountain } label: {
                             Label("Change mountain", systemImage: "mountain.2")
                         }
                         if let t = track, !t.isEmpty {
@@ -342,7 +399,7 @@ public struct DayDetailView: View {
                             }
                         }
                         if !mergeCandidates.isEmpty {
-                            Button { mergingSheet = true } label: {
+                            Button { sheet = .merge } label: {
                                 Label("Merge with another recording…", systemImage: "arrow.triangle.merge")
                             }
                         }
@@ -358,6 +415,7 @@ public struct DayDetailView: View {
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
+                    .accessibilityLabel("More")
                 }
             }
             .onAppear { reloadTrack() }
@@ -367,68 +425,19 @@ public struct DayDetailView: View {
             .compatNavigationDestination(item: $openedLapId) { lid in
                 LapDetailView(lapId: lid)
             }
-            .sheet(isPresented: Binding(get: { openedSegment != nil }, set: { if !$0 { openedSegment = nil } })) {
-                if let (seg, num) = openedSegment {
-                    SegmentDetailSheet(
-                        segment: seg,
-                        number: num,
-                        track: track,
-                        photos: photos,
-                        units: u,
-                        timeZone: zone,
-                        tileStore: appState.tileStore,
-                        photoStore: appState.photoStore,
-                        onPhotoClick: { ph in openedSegment = nil; viewingPhoto = ph }
-                    )
-                }
+            .sheet(item: $sheet) { open in
+                sheetContent(open, session: s, mergeCandidates: mergeCandidates)
             }
-            .sheet(item: $viewingPhoto) { photo in
-                PhotoViewerSheet(
-                    photo: photo,
-                    photoStore: appState.photoStore,
-                    units: u,
-                    timeZone: zone,
-                    onUpdateCaption: { appState.updatePhotoCaption(id: photo.id, caption: $0) },
-                    onRemove: { appState.deletePhoto(id: photo.id) }
-                )
-            }
-            .sheet(isPresented: $editingDetails) {
-                EditDayDetailsSheet(session: s) { title, notes, rating, cond in
-                    appState.updateSessionDetails(id: s.id, title: title, notes: notes, rating: rating, conditions: cond)
-                }
-            }
-            .sheet(isPresented: $pickingMountain) {
-                let midLat = track.flatMap { $0.isEmpty ? nil : $0.lat[$0.count / 2] }
-                let midLon = track.flatMap { $0.isEmpty ? nil : $0.lon[$0.count / 2] }
-                MountainPickerSheet(
-                    catalog: appState.catalog,
-                    nearLat: midLat,
-                    nearLon: midLon,
-                    allowNone: true,
-                    onAddCustom: { name, lat, lon in appState.addCustomMountain(name: name, lat: lat, lon: lon) },
-                    onPick: { m in appState.updateSessionMountain(id: s.id, mountain: m) }
-                )
-            }
-            .sheet(isPresented: $mergingSheet) {
-                MergeCandidatesSheet(current: s, candidates: mergeCandidates, units: u) { pickedIds in
-                    let outcome = appState.mergeSessions(keepId: s.id, otherIds: pickedIds)
-                    if case .merged(let updated, let undo, _) = outcome {
-                        reloadTrack()
-                        withAnimation {
-                            undoToken = undo
-                            bannerText = "Merged into one day: \(Fmt.count(updated.stats.runCount, "run")), \(Fmt.count(updated.stats.liftCount, "lift"))."
-                        }
-                    }
-                }
-            }
-            .sheet(isPresented: Binding(get: { shareGpxURL != nil }, set: { if !$0 { shareGpxURL = nil } })) {
-                if let url = shareGpxURL {
-                    ShareFileSheet(url: url)
-                }
+            .alert("That didn't work", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(problem ?? "")
             }
             .alert("Re-analyze this day?", isPresented: $confirmReanalyze) {
                 Button("Re-analyze") {
-                    _ = appState.reanalyzeSession(id: s.id)
+                    if !appState.reanalyzeSession(id: s.id) {
+                        problem = "The GPS points of this day could not be read, so it stays as it is."
+                    }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -441,13 +450,72 @@ public struct DayDetailView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("The day and its GPS track are deleted from this device.")
+                Text("The day, its GPS track, fast laps and photos are deleted from this phone.")
             }
         } else {
             Text("Day not found")
                 .foregroundColor(p.onSurfaceVariant)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(p.background.ignoresSafeArea())
+        }
+    }
+
+    @ViewBuilder
+    private func sheetContent(_ open: DaySheet, session s: SkiSession, mergeCandidates: [SkiSession]) -> some View {
+        let u = appState.unitSystem
+        switch open {
+        case .segment(let seg, let num):
+            SegmentDetailSheet(
+                segment: seg,
+                number: num,
+                track: track,
+                photos: photos,
+                units: u,
+                timeZone: s.timeZone,
+                tileStore: appState.tileStore,
+                photoStore: appState.photoStore,
+                onPhotoClick: { sheet = .photo($0) }
+            )
+        case .photo(let photo):
+            PhotoViewerSheet(
+                photo: photo,
+                photoStore: appState.photoStore,
+                units: u,
+                timeZone: s.timeZone,
+                onUpdateCaption: { appState.updatePhotoCaption(id: photo.id, caption: $0) },
+                onRemove: { appState.deletePhoto(id: photo.id) }
+            )
+        case .details:
+            EditDayDetailsSheet(session: s) { title, notes, rating, cond in
+                appState.updateSessionDetails(id: s.id, title: title, notes: notes, rating: rating, conditions: cond)
+            }
+        case .mountain:
+            MountainPickerSheet(
+                catalog: appState.catalog,
+                nearLat: track.flatMap { $0.isEmpty ? nil : $0.lat[$0.count / 2] },
+                nearLon: track.flatMap { $0.isEmpty ? nil : $0.lon[$0.count / 2] },
+                allowNone: true,
+                onAddCustom: { name, lat, lon in appState.addCustomMountain(name: name, lat: lat, lon: lon) },
+                onPick: { m in appState.updateSessionMountain(id: s.id, mountain: m) }
+            )
+        case .merge:
+            MergeCandidatesSheet(current: s, candidates: mergeCandidates, units: u) { merge(s, with: $0) }
+        case .share(let url):
+            ShareFileSheet(url: url)
+        }
+    }
+
+    private func merge(_ s: SkiSession, with others: [String]) {
+        switch appState.mergeSessions(keepId: s.id, otherIds: others) {
+        case .refused(let reason):
+            // The sheet has to be gone before the message can come up.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { problem = reason }
+        case .merged(let updated, let undo, _):
+            reloadTrack()
+            withAnimation {
+                undoToken = undo
+                bannerText = "Merged into one day: \(Fmt.count(updated.stats.runCount, "run")), \(Fmt.count(updated.stats.liftCount, "lift"))."
+            }
         }
     }
 
@@ -459,7 +527,7 @@ public struct DayDetailView: View {
     private func openSegmentByIdx(_ idx: Int, in session: SkiSession) {
         guard let seg = session.segments.first(where: { $0.idx == idx && $0.type != .rest }) else { return }
         let num = session.segments.filter { $0.type == seg.type && $0.idx <= seg.idx }.count
-        openedSegment = (seg, num)
+        sheet = .segment(seg, num)
     }
 
     private func numberedSegments(_ rows: [SkiSegment]) -> [(SkiSegment, Int)] {
@@ -484,7 +552,7 @@ public struct DayDetailView: View {
         return AppCard(radius: 14) {
             HStack(spacing: 10) {
                 Button {
-                    if seg.type != .rest { openedSegment = (seg, number) }
+                    if seg.type != .rest { sheet = .segment(seg, number) }
                 } label: {
                     HStack(spacing: 12) {
                         Text(seg.type == .rest ? "·" : "\(number)")
@@ -537,8 +605,10 @@ public struct DayDetailView: View {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 14))
                         .foregroundColor(p.onSurfaceVariant)
-                        .frame(width: 28, height: 34)
+                        .frame(width: 40, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("Change \(seg.type.label) \(seg.type == .rest ? "" : "\(number)")")
             }
             .padding(.leading, 12)
             .padding(.trailing, 6)
@@ -559,11 +629,15 @@ public struct DayDetailView: View {
     }
 
     private func exportGpxFile(session s: SkiSession, track t: Track) {
-        let safe = (s.mountainName.isEmpty ? "ski-day" : s.mountainName).replacingOccurrences(of: " ", with: "-")
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(s.localDateKey)-\(safe).gpx")
-        let data = Gpx.write(track: t, name: s.displayTitle)
-        try? data.write(to: url, options: .atomic)
-        shareGpxURL = url
+        let name = (s.mountainName.isEmpty ? "ski-day" : s.mountainName)
+            .map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(s.localDateKey)-\(name).gpx")
+        do {
+            try Gpx.write(track: t, name: s.displayTitle).write(to: url, options: .atomic)
+            sheet = .share(url)
+        } catch {
+            problem = error.localizedDescription
+        }
     }
 }
 
@@ -623,12 +697,15 @@ private struct EditDayDetailsSheet: View {
                         .foregroundColor(p.onSurfaceVariant)
                     TextEditor(text: $notes)
                         .frame(minHeight: 110)
+                        .scrollContentBackground(.hidden)
+                        .accessibilityLabel("Notes")
                         .padding(6)
                         .background(p.surfaceContainer)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .padding(16)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(p.background.ignoresSafeArea())
             .navigationTitle("Day details")
             .navigationBarTitleDisplayMode(.inline)
@@ -636,8 +713,10 @@ private struct EditDayDetailsSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        let ordered = SkiConditions.all.filter { selectedConditions.contains($0) }.joined(separator: ",")
-                        onSave(title, notes, rating, ordered)
+                        // Conditions this version doesn't know, from a backup, are kept.
+                        let known = SkiConditions.all.filter { selectedConditions.contains($0) }
+                        let others = selectedConditions.subtracting(SkiConditions.all).sorted()
+                        onSave(title, notes, rating, (known + others).joined(separator: ","))
                         dismiss()
                     }
                     .fontWeight(.semibold)

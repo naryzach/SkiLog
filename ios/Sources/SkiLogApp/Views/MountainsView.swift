@@ -112,6 +112,7 @@ public struct MountainDetailView: View {
     @State private var loadingLines = true
     @State private var isCached = false
     @State private var caching = false
+    @State private var savingFailed = false
     @State private var openedDayId: String? = nil
 
     public init(mountainKey: String) {
@@ -155,9 +156,9 @@ public struct MountainDetailView: View {
                                 Text(m.name)
                                     .font(.system(size: 15, weight: .semibold))
                                     .foregroundColor(p.onSurface)
-                                Text(isCached ? "Saved for offline use on the mountain" : "Save for offline ski days")
+                                Text(isCached ? "Saved for offline use on the mountain" : savingFailed ? "Some of it could not be loaded. Try again on Wi-Fi." : "Save for offline ski days")
                                     .font(.system(size: 12))
-                                    .foregroundColor(isCached ? p.good : p.onSurfaceVariant)
+                                    .foregroundColor(isCached ? p.good : savingFailed ? p.error : p.onSurfaceVariant)
                             }
                             Spacer()
                             if isCached {
@@ -283,9 +284,10 @@ public struct MountainDetailView: View {
         #if canImport(UIKit)
         caching = true
         Task {
-            _ = await appState.tileStore.prefetchMountain(m)
+            let ok = await appState.tileStore.prefetchMountain(m)
             await MainActor.run {
                 caching = false
+                savingFailed = !ok
                 isCached = appState.tileStore.isMountainCached(m.key)
             }
         }

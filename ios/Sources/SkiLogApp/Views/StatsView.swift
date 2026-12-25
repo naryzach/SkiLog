@@ -46,7 +46,7 @@ public struct StatsView: View {
                 LapsView()
             }
             .onAppear {
-                if !didInitSeason {
+                if !didInitSeason, !appState.days.isEmpty {
                     didInitSeason = true
                     if appState.seasons.contains(appState.currentSeason) {
                         selectedSeasonYear = appState.currentSeason.startYear

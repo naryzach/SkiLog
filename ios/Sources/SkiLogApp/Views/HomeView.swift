@@ -45,7 +45,8 @@ public struct HomeView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(p.inverseSurface)
-                        .clipShape(Capsule())
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .padding(.horizontal, 16)
                         .padding(.bottom, 16)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -83,11 +84,17 @@ public struct HomeView: View {
         .onAppear {
             appState.tracker.checkNearbyMountain()
         }
+        .onChange(of: appState.notice) { notice in
+            guard let notice else { return }
+            showToast(notice)
+            appState.notice = nil
+        }
     }
 
     private func showToast(_ msg: String) {
         withAnimation { toastMessage = msg }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
+        UIAccessibility.post(notification: .announcement, argument: msg)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (msg.count > 40 ? 5 : 2.8)) {
             withAnimation {
                 if toastMessage == msg { toastMessage = nil }
             }
@@ -103,6 +110,7 @@ private struct IdleHomeContent: View {
     @ObservedObject var tracker: TrackingManager
     let onOpenDay: (String) -> Void
     let onOpenAllDays: () -> Void
+    @State private var askForLocation = false
 
     var body: some View {
         let settings = appState.settings
@@ -132,10 +140,11 @@ private struct IdleHomeContent: View {
                         .foregroundColor(p.onPrimaryContainer.opacity(0.85))
 
                         Button {
-                            if tracker.locationAuthStatus == .notDetermined {
-                                tracker.requestLocationPermission()
+                            if tracker.isLocationBlocked {
+                                askForLocation = true
+                            } else {
+                                tracker.start(simulatedFallback: false)
                             }
-                            tracker.start(simulatedFallback: false)
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "play.fill")
@@ -163,14 +172,10 @@ private struct IdleHomeContent: View {
                         }
                         #endif
 
-                        if tracker.locationAuthStatus == .denied || tracker.locationAuthStatus == .restricted {
-                            Text("Location access is off. Allow location in iOS Settings so SkiLog can find runs and lifts.")
-                                .font(.system(size: 12))
-                                .foregroundColor(p.error)
-                        }
                     }
                     .padding(20)
                 }
+                if tracker.isLocationBlocked { LocationBlockedCard(tracker: tracker) }
 
                 // Current Season 2x2 Equal-Height StatGrid + Goals
                 SectionTitle("\(season.label) season")
@@ -200,7 +205,8 @@ private struct IdleHomeContent: View {
 
                 // Recent 3 Days
                 SectionTitle("Recent days")
-                let recent = Array(appState.sessions.filter(\.isFinished).prefix(3))
+                let finished = appState.sessions.filter(\.isFinished)
+                let recent = Array(finished.prefix(3))
                 if recent.isEmpty {
                     AppCard {
                         VStack(alignment: .leading, spacing: 4) {
@@ -221,8 +227,8 @@ private struct IdleHomeContent: View {
                             }
                         }
                     }
-                    if appState.sessions.count > 3 {
-                        Button("All \(appState.sessions.count) days") {
+                    if finished.count > 3 {
+                        Button("All \(finished.count) days") {
                             onOpenAllDays()
                         }
                         .font(.system(size: 14, weight: .semibold))
@@ -234,6 +240,43 @@ private struct IdleHomeContent: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
+        }
+        .alert("SkiLog can't see where you are", isPresented: $askForLocation) {
+            Button("Open Settings") { LocationBlockedCard.openSettings() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(LocationBlockedCard.reason(tracker))
+        }
+    }
+}
+
+/// Says why nothing can be recorded, and leads to the switch for it.
+private struct LocationBlockedCard: View {
+    @Environment(\.skiPalette) private var p
+    @ObservedObject var tracker: TrackingManager
+
+    static func reason(_ tracker: TrackingManager) -> String {
+        tracker.isPreciseLocationOff
+            ? "Precise Location is off for SkiLog. Without it no run or lift can be found. Turn it on in Settings under Location."
+            : "Location is off for SkiLog. Without it nothing can be recorded. Allow it in Settings under Location."
+    }
+
+    static func openSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+    }
+
+    var body: some View {
+        AppCard(radius: 14, color: p.errorContainer) {
+            HStack(spacing: 10) {
+                Text(Self.reason(tracker))
+                    .font(.system(size: 13))
+                    .foregroundColor(p.onErrorContainer)
+                Spacer(minLength: 0)
+                Button("Settings") { Self.openSettings() }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(p.onErrorContainer)
+            }
+            .padding(12)
         }
     }
 }
@@ -258,7 +301,7 @@ private struct InterruptedRecoveryView: View {
                                 .font(.system(size: 17, weight: .bold))
                                 .foregroundColor(p.onTertiaryContainer)
                         }
-                        Text("SkiLog was closed while recording, but everything up to \(Fmt.time(tracker.lastFixAtMs)) was kept: \(Fmt.count(tracker.stats.runCount, "run")), \(Units.distance(m: tracker.stats.distanceM, system: u)) and \(Units.height(m: tracker.stats.verticalM, system: u)) of vertical so far.")
+                        Text(tracker.stats.runCount == 0 && tracker.stats.liftCount == 0 ? "SkiLog was closed while recording. Everything up to \(Fmt.time(tracker.lastFixAtMs)) was kept." : "SkiLog was closed while recording, but everything up to \(Fmt.time(tracker.lastFixAtMs)) was kept: \(Fmt.count(tracker.stats.runCount, "run")), \(Units.distance(m: tracker.stats.distanceM, system: u)) and \(Units.height(m: tracker.stats.verticalM, system: u)) of vertical so far.")
                             .font(.system(size: 14))
                             .foregroundColor(p.onTertiaryContainer)
 
@@ -305,12 +348,25 @@ private struct LiveHomeContent: View {
     let onToast: (String) -> Void
 
     @State private var confirmStop = false
-    @State private var showRunsSheet = false
+    /// One sheet at a time. Two of them can't take turns: iOS drops the second one while the first still closes.
+    private enum LiveSheet: Identifiable {
+        case runs
+        case segment(SkiSegment, Int)
+        case photo(SkiPhoto)
+
+        var id: String {
+            switch self {
+            case .runs: return "runs"
+            case .segment(let s, _): return s.id.uuidString
+            case .photo(let photo): return "photo \(photo.id)"
+            }
+        }
+    }
+
+    @State private var sheet: LiveSheet? = nil
     @State private var sheetShowAll = false
     @State private var showingCamera = false
     @State private var cameraLaunchedAtMs: Int64 = 0
-    @State private var openedSegment: (SkiSegment, Int)? = nil
-    @State private var viewingPhoto: SkiPhoto? = nil
 
     private var livePhotos: [SkiPhoto] {
         guard let sid = tracker.sessionId else { return [] }
@@ -328,13 +384,13 @@ private struct LiveHomeContent: View {
         TimelineView(.periodic(from: .now, by: 1.0)) { ctx in
             let nowMs = Int64(ctx.date.timeIntervalSince1970 * 1000)
 
-            VStack(spacing: 8) {
+            let page = VStack(spacing: 8) {
                 // 1. Top status row: Activity pill, GPS signal chip, mountain name, tabular elapsed clock
                 HStack(spacing: 8) {
                     let actLabel: String = {
                         if finishing { return "Saving…" }
                         if paused { return "Paused" }
-                        if waiting { return "Looking for GPS…" }
+                        if waiting { return tracker.isLocationBlocked ? "No location" : "Looking for GPS…" }
                         return tracker.activity.label(for: tracker.sport)
                     }()
                     let actColor: Color = {
@@ -406,7 +462,9 @@ private struct LiveHomeContent: View {
                     .frame(minHeight: 120, maxHeight: .infinity)
                 }
 
-                if let msg = tracker.message {
+                if tracker.isLocationBlocked {
+                    LocationBlockedCard(tracker: tracker)
+                } else if let msg = tracker.message {
                     AppCard(radius: 12, color: p.errorContainer) {
                         Text(msg)
                             .font(.system(size: 12))
@@ -418,13 +476,13 @@ private struct LiveHomeContent: View {
                 // 3. Compact 3x2 Equal-Height StatGrid
                 StatGrid(columns: 3, spacing: 8) {
                     StatTile("Runs", value: "\(st.runCount)", accent: p.run, compact: true) {
-                        sheetShowAll = false; showRunsSheet = true
+                        sheetShowAll = false; sheet = .runs
                     }
                     StatTile("Vertical", value: Units.height(m: st.verticalM, system: u), compact: true)
                     StatTile("Distance", value: Units.distance(m: st.distanceM, system: u), compact: true)
                     StatTile("Top speed", value: st.topSpeed > 0 ? Units.speed(mps: st.topSpeed, system: u) : "–", compact: true)
                     StatTile("Lifts", value: "\(st.liftCount)", accent: p.lift, compact: true) {
-                        sheetShowAll = true; showRunsSheet = true
+                        sheetShowAll = true; sheet = .runs
                     }
                     StatTile("Avg speed", value: st.avgSpeed > 0 ? Units.speed(mps: st.avgSpeed, system: u) : "–", compact: true)
                 }
@@ -433,7 +491,7 @@ private struct LiveHomeContent: View {
                 if let lastRun = tracker.lastRun {
                     Button {
                         sheetShowAll = false
-                        showRunsSheet = true
+                        sheet = .runs
                     } label: {
                         AppCard(radius: 14) {
                             HStack(spacing: 8) {
@@ -499,6 +557,7 @@ private struct LiveHomeContent: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(finishing || waiting || tracker.sessionId == nil)
+                    .accessibilityLabel(livePhotos.isEmpty ? "Take a photo" : "Take a photo, \(livePhotos.count) so far")
 
                     Button {
                         if paused { tracker.resume() } else { tracker.pause() }
@@ -536,6 +595,12 @@ private struct LiveHomeContent: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+
+            // Turned on its side, the phone is not high enough for everything.
+            ViewThatFits(in: .vertical) {
+                page
+                ScrollView { page }
+            }
         }
         .alert("Finish this day?", isPresented: $confirmStop) {
             Button("Finish and save", role: .destructive) { tracker.stop() }
@@ -543,21 +608,18 @@ private struct LiveHomeContent: View {
         } message: {
             Text("SkiLog will work out your runs and lifts and save the day. This can't be resumed afterward.")
         }
-        .sheet(isPresented: $showRunsSheet) {
-            LiveRunsSheet(
-                tracker: tracker,
-                photos: livePhotos,
-                showAll: $sheetShowAll,
-                onOpenLap: { id in showRunsSheet = false; onOpenLap(id) },
-                onOpenSegment: { seg, num in showRunsSheet = false; openedSegment = (seg, num) },
-                onOpenPhoto: { ph in showRunsSheet = false; viewingPhoto = ph }
-            )
-        }
-        .sheet(isPresented: Binding(
-            get: { openedSegment != nil },
-            set: { if !$0 { openedSegment = nil } }
-        )) {
-            if let (seg, num) = openedSegment {
+        .sheet(item: $sheet) { open in
+            switch open {
+            case .runs:
+                LiveRunsSheet(
+                    tracker: tracker,
+                    photos: livePhotos,
+                    showAll: $sheetShowAll,
+                    onOpenLap: { id in sheet = nil; onOpenLap(id) },
+                    onOpenSegment: { seg, num in sheet = .segment(seg, num) },
+                    onOpenPhoto: { sheet = .photo($0) }
+                )
+            case .segment(let seg, let num):
                 SegmentDetailSheet(
                     segment: seg,
                     number: num,
@@ -566,21 +628,20 @@ private struct LiveHomeContent: View {
                     units: u,
                     tileStore: appState.tileStore,
                     photoStore: appState.photoStore,
-                    onPhotoClick: { ph in openedSegment = nil; viewingPhoto = ph }
+                    onPhotoClick: { sheet = .photo($0) }
+                )
+            case .photo(let photo):
+                PhotoViewerSheet(
+                    photo: photo,
+                    photoStore: appState.photoStore,
+                    units: u,
+                    onUpdateCaption: { txt in appState.updatePhotoCaption(id: photo.id, caption: txt) },
+                    onRemove: { appState.deletePhoto(id: photo.id) }
                 )
             }
         }
-        .sheet(item: $viewingPhoto) { photo in
-            PhotoViewerSheet(
-                photo: photo,
-                photoStore: appState.photoStore,
-                units: u,
-                onUpdateCaption: { txt in appState.updatePhotoCaption(id: photo.id, caption: txt) },
-                onRemove: { appState.deletePhoto(id: photo.id) }
-            )
-        }
         #if canImport(UIKit)
-        .sheet(isPresented: $showingCamera) {
+        .fullScreenCover(isPresented: $showingCamera) {
             CameraCaptureSheet(
                 onImage: { img in
                     showingCamera = false
@@ -595,11 +656,12 @@ private struct LiveHomeContent: View {
                         appState.addPhoto(pinned)
                         onToast("Photo added to the map")
                     } else {
-                        onToast("Couldn't find GPS location for photo")
+                        onToast("The photo could not be added.")
                     }
                 },
                 onCancel: { showingCamera = false }
             )
+            .ignoresSafeArea()
         }
         #endif
     }
@@ -616,7 +678,7 @@ private struct LiveHomeContent: View {
             if tracker.isSimulatedMode {
                 Text("Sim")
             } else if fresh && !acc.isNaN {
-                Text("±\(Int(acc))m")
+                Text("±\(Units.height(m: Double(acc), system: appState.unitSystem))")
             } else {
                 Text("GPS")
             }
@@ -627,6 +689,9 @@ private struct LiveHomeContent: View {
         .padding(.vertical, 3)
         .background(color.opacity(0.14))
         .clipShape(Capsule())
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(fresh ? "GPS signal is \(good ? "good" : "weak")" : "No GPS signal")
     }
 }
 

@@ -101,7 +101,7 @@ public enum Courses {
     }
 
     public static func groupLaps(_ laps: [SkiLap], mountainNameForSession: (String) -> String) -> [SkiCourse] {
-        let byId = Dictionary(uniqueKeysWithValues: laps.map { ($0.id, $0) })
+        let byId = Dictionary(laps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let grouped = group(laps.map { $0.toCourseLap() })
         return grouped.enumerated().compactMap { index, cLaps in
             let full = cLaps.compactMap { byId[$0.id] }

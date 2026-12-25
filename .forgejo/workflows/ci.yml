@@ -35,3 +35,23 @@ jobs:
           xcrun xcodebuild -project "$APP.xcodeproj" -scheme "$APP" -configuration Release -destination "generic/platform=iOS" \
             -derivedDataPath build/DerivedData \
             CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
+          # Without this the recording would stop as soon as the phone is in the pocket.
+          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "build/DerivedData/Build/Products/Release-iphoneos/$APP.app/Info.plist" | grep location
+      - name: Try the app in the simulator
+        working-directory: ios
+        run: |
+          # Devices of its own, so that nothing on this Mac is changed.
+          phone=$(xcrun simctl create skilog-ci-phone "iPhone 16")
+          small=$(xcrun simctl create skilog-ci-small "iPhone SE (3rd generation)")
+          trap 'xcrun simctl shutdown "$phone" || true; xcrun simctl shutdown "$small" || true; xcrun simctl delete "$phone" "$small"; xcrun simctl list devices | grep skilog-ci || echo "The devices are gone"' EXIT
+          TEST_RUNNER_SCREENS="$PWD/build/screens" xcrun xcodebuild test -project "$APP.xcodeproj" -scheme "$APP" \
+            -destination "id=$phone" -destination "id=$small" -derivedDataPath build/DerivedData -quiet \
+            || { for f in build/screens/problem-*.txt; do head -n 140 "$f" | grep -v ' Other, ' | sed -E 's/^ +/ /; s/0x[0-9a-f]+, //' | cut -c1-200; done; exit 1; }
+      - name: Pictures of the screens
+        if: always() && github.event_name == 'pull_request'
+        uses: forgejo/upload-artifact@v4
+        with:
+          name: ios-screens
+          path: ios/build/screens
+          retention-days: 7
+          if-no-files-found: ignore

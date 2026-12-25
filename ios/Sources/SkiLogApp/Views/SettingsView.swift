@@ -10,6 +10,7 @@ public struct SettingsView: View {
     @State private var editingVerticalGoal = false
     @State private var editingDaysGoal = false
     @State private var goalDraft = ""
+    @State private var removing: Mountain? = nil
 
     public init() {}
 
@@ -124,10 +125,13 @@ public struct SettingsView: View {
                                     }
                                     Spacer()
                                     Button(role: .destructive) {
-                                        appState.removeUserMountain(key: m.key)
+                                        removing = m
                                     } label: {
-                                        Image(systemName: "trash").foregroundColor(p.error)
+                                        Image(systemName: "trash")
+                                            .foregroundColor(p.error)
+                                            .frame(width: 44, height: 44)
                                     }
+                                    .accessibilityLabel("Remove \(m.name)")
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 8)
@@ -217,6 +221,16 @@ public struct SettingsView: View {
         .background(p.background.ignoresSafeArea())
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
+        .alert(
+            "Remove this mountain?",
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+            presenting: removing
+        ) { m in
+            Button("Remove", role: .destructive) { appState.removeUserMountain(key: m.key) }
+            Button("Cancel", role: .cancel) {}
+        } message: { m in
+            Text("\(m.name) is no longer found by itself. Days you spent there keep it.")
+        }
         .alert("Vertical goal (\(Units.heightLabel(system: u)) per season)", isPresented: $editingVerticalGoal) {
             TextField("No goal", text: $goalDraft)
                 .keyboardType(.numberPad)
@@ -281,7 +295,7 @@ public struct SettingsView: View {
                     .foregroundColor(p.onSurfaceVariant)
             }
             Spacer(minLength: 4)
-            Toggle("", isOn: isOn)
+            Toggle(title, isOn: isOn)
                 .labelsHidden()
                 .tint(p.primary)
         }

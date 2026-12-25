@@ -97,25 +97,36 @@ public enum Gpx {
             .replacingOccurrences(of: "\"", with: "&quot;")
     }
 
+    // Made once: a day has tens of thousands of points, and making a formatter takes longer than using it.
+    private static let isoFraction: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoWhole: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+    private static let withoutZone: [DateFormatter] = ["yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd'T'HH:mm:ss"].map {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = $0
+        return f
+    }
+
     static func parseTime(_ text: String) -> Int64? {
         let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
-        let isoFrac = ISO8601DateFormatter()
-        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = isoFrac.date(from: s) {
+        if let d = isoFraction.date(from: s) {
             return Int64((d.timeIntervalSince1970 * 1000.0).rounded())
         }
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime]
-        if let d = iso.date(from: s) {
+        if let d = isoWhole.date(from: s) {
             return Int64((d.timeIntervalSince1970 * 1000.0).rounded())
         }
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.timeZone = TimeZone(secondsFromGMT: 0)
-        for fmt in ["yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd'T'HH:mm:ss"] {
-            df.dateFormat = fmt
-            if let d = df.date(from: s) {
+        for formatter in withoutZone {
+            if let d = formatter.date(from: s) {
                 return Int64((d.timeIntervalSince1970 * 1000.0).rounded())
             }
         }
@@ -166,6 +177,12 @@ private final class GpxParserDelegate: NSObject, XMLParserDelegate {
         }
     }
 
+    /// Anything that can't be a real reading counts as "not known".
+    private func number(_ text: String, in range: ClosedRange<Double>) -> Double {
+        guard let value = Double(text), range.contains(value) else { return .nan }
+        return value
+    }
+
     func parser(_ parser: XMLParser, foundCharacters string: String) {
         if capture { text += string }
     }
@@ -180,15 +197,15 @@ private final class GpxParserDelegate: NSObject, XMLParserDelegate {
                 depthInTrkName = false
             }
         case "ele":
-            if inPoint { ele = Double(trimmed) ?? .nan }
+            if inPoint { ele = number(trimmed, in: -1_000...10_000) }
         case "time":
             if inPoint { time = Gpx.parseTime(trimmed) }
         case "speed":
-            if inPoint { speed = Double(trimmed) ?? .nan }
+            if inPoint { speed = number(trimmed, in: 0...150) }
         case "course":
-            if inPoint { course = Float(trimmed) ?? .nan }
+            if inPoint { course = Float(number(trimmed, in: 0...360)) }
         case "gforce":
-            if inPoint { gForce = Float(trimmed) ?? .nan }
+            if inPoint { gForce = Float(number(trimmed, in: 0...100)) }
         case "sat":
             if inPoint { sats = Int(trimmed) ?? -1 }
         case "trkpt":

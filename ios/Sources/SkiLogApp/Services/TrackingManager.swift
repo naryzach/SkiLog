@@ -67,6 +67,13 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
     @Published public private(set) var nearbyMountain: Mountain? = nil
     @Published public private(set) var locationAuthStatus: CLAuthorizationStatus = .notDetermined
     @Published public private(set) var isSimulatedMode: Bool = false
+    /// The user only shares a rough position (kilometres). No run can be found in that.
+    @Published public private(set) var isPreciseLocationOff: Bool = false
+
+    /// Without permission nothing will ever be recorded, so the screens must not promise that it will.
+    public var isLocationBlocked: Bool {
+        !isSimulatedMode && (locationAuthStatus == .denied || locationAuthStatus == .restricted || isPreciseLocationOff)
+    }
 
     public var isActive: Bool {
         status == .waitingForGps || status == .recording || status == .paused
@@ -90,6 +97,8 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
     private let repository: SkiLogRepository
     private let onSessionSaved: (SkiSession) -> Void
     private let onLapSaved: (SkiLap) -> Void
+    /// A day that was too short to keep, with the sentence to show for it.
+    private let onDayDropped: (String) -> Void
 
     private let locationManager = CLLocationManager()
     private let altimeter = CMAltimeter()
@@ -106,6 +115,9 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
     private var lastAnalysisAtMs: Int64 = 0
     private var lastSnapshotAtMs: Int64 = 0
     private var lastAcceptedFixMs: Int64 = 0
+    /// iOS first hands out the last position it knew, which can be hours old and from the drive to the mountain.
+    private var ignoreFixesBeforeMs: Int64 = 0
+    private var analysisIntervalMs: Int64 = 3_000
     private var recentFixIntervals: [Int64] = []
     private var simTimer: Timer? = nil
     private var simTick: Int = 0
@@ -116,17 +128,19 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
     public init(
         repository: SkiLogRepository,
         onSessionSaved: @escaping (SkiSession) -> Void,
-        onLapSaved: @escaping (SkiLap) -> Void
+        onLapSaved: @escaping (SkiLap) -> Void,
+        onDayDropped: @escaping (String) -> Void
     ) {
         self.repository = repository
         self.onSessionSaved = onSessionSaved
         self.onLapSaved = onLapSaved
+        self.onDayDropped = onDayDropped
         super.init()
 
         locationManager.delegate = self
         locationManager.activityType = .otherNavigation
         locationManager.pausesLocationUpdatesAutomatically = false
-        locationAuthStatus = locationManager.authorizationStatus
+        readAuthorization()
 
         // Check for crash/kill recovery snapshot
         if let inter = repository.interrupted {
@@ -148,7 +162,7 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
     }
 
     public func checkNearbyMountain() {
-        if let loc = locationManager.location {
+        if let loc = locationManager.location, loc.timestamp.timeIntervalSinceNow > -6 * 3600 {
             let cat = repository.catalog
             nearbyMountain = cat.nearest(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude)
                 ?? cat.closest(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, count: 1, maxM: 25_000.0).first?.0
@@ -189,6 +203,8 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
         self.lastAnalysisAtMs = 0
         self.lastSnapshotAtMs = nowMs
         self.lastAcceptedFixMs = 0
+        self.ignoreFixesBeforeMs = nowMs - 1_000
+        self.analysisIntervalMs = 3_000
         self.recentFixIntervals.removeAll()
         self.batteryStart = currentBatteryPercent()
 
@@ -213,6 +229,7 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
 
     public func pause() {
         guard status == .recording || status == .waitingForGps else { return }
+        if lapState.phase == .active { endLapNow() } else if lapState.phase == .armed { cancelLap() }
         pausedSinceMs = Int64(Date().timeIntervalSince1970 * 1000)
         status = .paused
         stopSensors()
@@ -228,6 +245,7 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
             pausedMs += max(0, nowMs - pausedSinceMs)
             pausedSinceMs = 0
         }
+        ignoreFixesBeforeMs = nowMs - 1_000
         status = fixCount > 0 ? .recording : .waitingForGps
         if isSimulatedMode {
             startSimulatedFeed(continuing: true)
@@ -238,6 +256,7 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
 
     public func stop(trimAfterMs: Int64? = nil, autoStopReason: String? = nil) {
         guard isActive || status == .interrupted else { return }
+        let wasInterrupted = status == .interrupted
         status = .finishing
         stopSensors()
         simTimer?.invalidate()
@@ -260,14 +279,32 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
         let analysis = Segmenter.analyze(track: track, cfg: cfg)
         let detectedMtn = mountain ?? repository.catalog.detect(track: track)
 
-        let startDate = Date(timeIntervalSince1970: Double(track.isEmpty ? startTimeMs : track.startTime) / 1000.0)
-        let endDate = Date(timeIntervalSince1970: Double(track.isEmpty ? Int64(Date().timeIntervalSince1970 * 1000) : track.endTime) / 1000.0)
-        let notes = autoStopReason.map { "Stopped automatically because \($0)." } ?? ""
+        // A day that was closed in between and has no points ended when it was last seen, not now.
+        let endedMs = wasInterrupted ? max(lastFixAtMs, startTimeMs) : Int64(Date().timeIntervalSince1970 * 1000)
+        let startMs = track.isEmpty ? startTimeMs : track.startTime
+        let endMs = track.isEmpty ? endedMs : track.endTime
+        let photoCount = repository.photos(for: sid).count
+        let lapCount = repository.laps(for: sid).count
+        guard DayCheck.isWorthKeeping(
+            points: track.count,
+            stats: analysis.stats,
+            durationMs: endMs - startMs,
+            photos: photoCount,
+            laps: lapCount
+        ) else {
+            repository.discardDay(id: sid)
+            resetToIdle()
+            onDayDropped(track.isEmpty
+                ? "No GPS position came in, so there was no day to save."
+                : "That was too short to be a ski day, so it was not saved.")
+            return
+        }
 
+        let notes = autoStopReason.map { "Stopped automatically because \($0)." } ?? ""
         let finalSession = SkiSession(
             id: sid,
-            startTime: startDate,
-            endTime: endDate,
+            startTime: Date(timeIntervalSince1970: Double(startMs) / 1000.0),
+            endTime: Date(timeIntervalSince1970: Double(endMs) / 1000.0),
             timeZoneId: TimeZone.current.identifier,
             sport: sport.rawValue,
             title: "",
@@ -281,24 +318,18 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
             stats: analysis.stats,
             segments: analysis.segments
         )
+        repository.finishDay(finalSession, track: track.isEmpty ? nil : track)
 
-        repository.saveSession(finalSession, track: track.isEmpty ? nil : track)
-        repository.saveInterrupted(nil)
-
-        // Optional online OpenStreetMap lookup if mountain wasn't in the bundled 1,549 list
+        // Ask OpenStreetMap when the mountain isn't in the list that comes with the app.
         if detectedMtn == nil && repository.settings.onlineMountainLookup && !track.isEmpty {
             let mid = track.count / 2
             let lat = track.lat[mid], lon = track.lon[mid]
-            Task {
-                if let osm = await OverpassClient.lookup(lat: lat, lon: lon) {
-                    self.repository.upsertUserMountain(osm)
-                    self.repository.updateSessionMountain(id: sid, mountain: osm)
-                    await MainActor.run {
-                        var updated = finalSession
-                        updated.mountain = osm
-                        self.onSessionSaved(updated)
-                    }
-                }
+            Task { @MainActor [repository, onSessionSaved] in
+                guard let osm = await OverpassClient.lookup(lat: lat, lon: lon),
+                      let saved = repository.session(id: sid), saved.mountain == nil else { return }
+                repository.upsertUserMountain(osm)
+                repository.updateSessionMountain(id: sid, mountain: osm)
+                if let updated = repository.session(id: sid) { onSessionSaved(updated) }
             }
         }
 
@@ -317,7 +348,25 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
             trackBuilder = TrackBuilder()
             fixCount = 0
         }
-        status = fixCount > 0 ? .recording : .waitingForGps
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let settings = repository.settings
+        fuser.reset()
+        lapDetector.cancel()
+        lapDetector.setAuto(start: settings.lapAutoStart, end: settings.lapAutoEnd)
+        lapState = LiveLapState()
+        // The time the app was closed doesn't count as time on the mountain.
+        pausedMs = inter.pausedMs + max(0, nowMs - max(inter.lastFixAtMs, inter.startTimeMs))
+        pausedSinceMs = 0
+        lastAcceptedFixMs = 0
+        ignoreFixesBeforeMs = nowMs - 1_000
+        lastAnalysisAtMs = 0
+        analysisIntervalMs = 3_000
+        lastSnapshotAtMs = nowMs
+        fastSinceMs = 0
+        recentFixIntervals.removeAll()
+        message = nil
+        isSimulatedMode = false
+        status = .waitingForGps
         updateIdleTimer(active: true)
         startSensors(highRate: false)
     }
@@ -454,10 +503,7 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
     private func startSensors(highRate: Bool) {
         locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         locationManager.distanceFilter = kCLDistanceFilterNone
-        if locationManager.authorizationStatus == .authorizedAlways {
-            locationManager.allowsBackgroundLocationUpdates = true
-            locationManager.showsBackgroundLocationIndicator = true
-        }
+        allowRecordingInPocket()
         if locationManager.authorizationStatus == .notDetermined {
             locationManager.requestWhenInUseAuthorization()
         }
@@ -472,6 +518,21 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
             }
         }
         configureSensorsForLap(active: highRate)
+    }
+
+    /// "While using the app" is enough to go on with the screen off, as long as recording was started on the screen. iOS
+    /// shows its blue mark meanwhile. Setting this in an app without the background mode would crash.
+    private func allowRecordingInPocket() {
+        let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
+        guard modes.contains("location") else { return }
+        locationManager.allowsBackgroundLocationUpdates = true
+        locationManager.showsBackgroundLocationIndicator = true
+    }
+
+    private func readAuthorization() {
+        locationAuthStatus = locationManager.authorizationStatus
+        let allowed = locationAuthStatus == .authorizedWhenInUse || locationAuthStatus == .authorizedAlways
+        isPreciseLocationOff = allowed && locationManager.accuracyAuthorization == .reducedAccuracy
     }
 
     private func configureSensorsForLap(active: Bool) {
@@ -492,25 +553,24 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
 
     private func stopSensors() {
         locationManager.stopUpdatingLocation()
-        locationManager.allowsBackgroundLocationUpdates = false
+        if locationManager.allowsBackgroundLocationUpdates { locationManager.allowsBackgroundLocationUpdates = false }
         altimeter.stopRelativeAltitudeUpdates()
         motionManager.stopAccelerometerUpdates()
     }
 
     public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         DispatchQueue.main.async {
-            self.locationAuthStatus = manager.authorizationStatus
-            if self.isActive && (manager.authorizationStatus == .authorizedAlways) {
-                manager.allowsBackgroundLocationUpdates = true
-                manager.showsBackgroundLocationIndicator = true
-            }
+            self.readAuthorization()
             self.checkNearbyMountain()
         }
     }
 
     public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard status == .recording || status == .waitingForGps else { return }
         for loc in locations {
+            // One of the positions may end the day by itself, the ones after it no longer belong to it.
+            guard status == .recording || status == .waitingForGps else { return }
+            // A negative accuracy means that the position is not valid.
+            guard loc.horizontalAccuracy >= 0 else { continue }
             processFix(
                 timeMs: Int64(loc.timestamp.timeIntervalSince1970 * 1000),
                 lat: loc.coordinate.latitude,
@@ -518,16 +578,20 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
                 gpsAlt: loc.verticalAccuracy >= 0 ? loc.altitude : .nan,
                 vAcc: loc.verticalAccuracy >= 0 ? Float(loc.verticalAccuracy) : .nan,
                 speed: loc.speed >= 0 ? loc.speed : .nan,
-                hAcc: loc.horizontalAccuracy >= 0 ? Float(loc.horizontalAccuracy) : .nan,
+                hAcc: Float(loc.horizontalAccuracy),
                 course: loc.course >= 0 ? Float(loc.course) : .nan
             )
         }
     }
 
     public func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        if status == .waitingForGps {
-            DispatchQueue.main.async {
-                self.message = "Waiting for GPS signal (\(error.localizedDescription))"
+        // "Not known yet" is normal in the first seconds. iOS keeps trying by itself.
+        guard status == .waitingForGps, (error as? CLError)?.code != .locationUnknown else { return }
+        DispatchQueue.main.async {
+            if (error as? CLError)?.code == .denied {
+                self.readAuthorization()
+            } else {
+                self.message = "Waiting for a GPS signal (\(error.localizedDescription))"
             }
         }
     }
@@ -544,12 +608,18 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
         hAcc: Float,
         course: Float
     ) {
+        guard timeMs >= ignoreFixesBeforeMs else { return }
         // Respect user GPS interval unless a fast lap is armed or active
         let minIntervalMs: Int64 = lapState.phase != .none ? 100 : Int64(max(1, repository.settings.gpsIntervalSec)) * 1000 - 150
         if lastAcceptedFixMs > 0 && (timeMs - lastAcceptedFixMs) < minIntervalMs {
             return
         }
-        if !hAcc.isNaN && hAcc > 60 { return }
+        if !hAcc.isNaN && hAcc > 60 {
+            if status == .waitingForGps {
+                message = "The position is still too rough (±\(Units.height(m: Double(hAcc), system: repository.settings.units))). It gets better in the open."
+            }
+            return
+        }
 
         if lastAcceptedFixMs > 0 {
             recentFixIntervals.append(max(50, timeMs - lastAcceptedFixMs))
@@ -604,8 +674,10 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
                 case .started(let startMs):
                     lapState.phase = .active
                     lapState.startTimeMs = startMs
-                    lapState.topSpeedMps = lapState.speedMps
-                    lapState.distanceM = 0
+                    // The lap began at the push-off, a few seconds before it was sure to be one.
+                    let sofar = trackBuilder.build().travelled(sinceMs: startMs)
+                    lapState.topSpeedMps = max(sofar.topSpeed, lapState.speedMps)
+                    lapState.distanceM = sofar.distanceM
                     lapState.maxG = .nan
                     lapState.message = nil
                     triggerHaptic(.medium)
@@ -627,9 +699,14 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
             }
         }
 
-        // Periodic Segmenter analysis every 3 seconds
-        if timeMs - lastAnalysisAtMs >= 3_000 {
+        // Works out the runs and lifts every 3 seconds, and less often once a long day takes longer to go through.
+        if timeMs - lastAnalysisAtMs >= analysisIntervalMs {
             lastAnalysisAtMs = timeMs
+            let began = ProcessInfo.processInfo.systemUptime
+            defer {
+                let took = (ProcessInfo.processInfo.systemUptime - began) * 1000
+                analysisIntervalMs = min(15_000, max(3_000, Int64(took * 60)))
+            }
             let track = trackBuilder.build()
             let cfg = SegmenterConfig.forSensitivity(repository.settings.sensitivity)
             let analysis = Segmenter.analyze(track: track, cfg: cfg)
@@ -660,11 +737,18 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
             }
         }
 
-        // Incremental crash-recovery snapshot every 20 seconds
-        if timeMs - lastSnapshotAtMs >= 20_000 {
+        // What can be recovered if the app is closed: at most 20 seconds are lost, 50 at the end of a long day.
+        if timeMs - lastSnapshotAtMs >= 20_000 + Int64(min(30_000, fixCount)) {
             lastSnapshotAtMs = timeMs
             persistInterruptedSnapshot()
         }
+    }
+
+    /// Notes everything recorded so far, for example when the screen is left.
+    public func keepWhatIsRecorded() {
+        guard isActive else { return }
+        lastSnapshotAtMs = lastFixAtMs
+        persistInterruptedSnapshot()
     }
 
     private func persistInterruptedSnapshot() {
@@ -695,35 +779,51 @@ public final class TrackingManager: NSObject, ObservableObject, CLLocationManage
             simLon = m.lon
             simAlt = 2180.0
             simTick = 0
+            simulateDaySoFar()
         }
         simTimer?.invalidate()
         simTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self, self.status == .recording else { return }
-            self.simTick += 1
-            let phase = self.simTick % 160
-            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-            let spd: Double
-            let course: Float
-            if phase < 70 {
-                // Skiing downhill
-                spd = 13.0 + 4.5 * sin(Double(phase) * 0.3)
-                self.simAlt -= 3.8
-                self.simLat -= 0.000045
-                self.simLon += 0.00005 * sin(Double(phase) * 0.45)
-                course = 180
-            } else if phase < 85 {
-                // Resting at base
-                spd = 0.2
-                course = 0
-            } else {
-                // Chairlift up
-                spd = 3.8
-                self.simAlt += 3.55
-                self.simLat += 0.000042
-                course = 0
-            }
-            self.processFix(timeMs: nowMs, lat: self.simLat, lon: self.simLon, gpsAlt: self.simAlt, vAcc: 4.0, speed: spd, hAcc: 5.0, course: course)
+            self.simulateStep(timeMs: Int64(Date().timeIntervalSince1970 * 1000))
         }
+    }
+
+    /// The simulated day began a while ago, so that there are runs and lifts to look at right away.
+    private func simulateDaySoFar() {
+        let nowMs = startTimeMs
+        let seconds: Int64 = 1_480
+        startTimeMs = nowMs - seconds * 1_000
+        ignoreFixesBeforeMs = startTimeMs
+        analysisIntervalMs = seconds * 1_000
+        lastAnalysisAtMs = startTimeMs + 1_000
+        for second in 0..<seconds { simulateStep(timeMs: startTimeMs + second * 1_000) }
+        analysisIntervalMs = 3_000
+    }
+
+    private func simulateStep(timeMs: Int64) {
+        simTick += 1
+        let phase = simTick % 160
+        let spd: Double
+        let course: Float
+        if phase < 70 {
+            // Skiing downhill
+            spd = 13.0 + 4.5 * sin(Double(phase) * 0.3)
+            simAlt -= 3.8
+            simLat -= 0.000045
+            simLon += 0.00005 * sin(Double(phase) * 0.45)
+            course = 180
+        } else if phase < 85 {
+            // Resting at base
+            spd = 0.2
+            course = 0
+        } else {
+            // Chairlift up
+            spd = 3.8
+            simAlt += 3.55
+            simLat += 0.000042
+            course = 0
+        }
+        processFix(timeMs: timeMs, lat: simLat, lon: simLon, gpsAlt: simAlt, vAcc: 4.0, speed: spd, hAcc: 5.0, course: course)
     }
 
     // MARK: - Device Helpers

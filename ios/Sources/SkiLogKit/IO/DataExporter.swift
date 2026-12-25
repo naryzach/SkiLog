@@ -37,11 +37,50 @@ public enum ImportError: Error, LocalizedError {
 }
 
 private struct BackupManifest: Codable {
+    static let newestFormat = 1
+
     var app: String = "skilog"
-    var formatVersion: Int = 1
+    var formatVersion: Int = BackupManifest.newestFormat
     var createdAt: Int64
-    var appVersion: String = "1.1.6"
+    var appVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     var sessions: Int
+
+    init(sessions: Int) {
+        createdAt = Int64(Date().timeIntervalSince1970 * 1000)
+        self.sessions = sessions
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        app = try c.decode(String.self, forKey: .app)
+        formatVersion = c.value(.formatVersion, or: 1)
+        createdAt = c.value(.createdAt, or: 0)
+        appVersion = c.value(.appVersion, or: "")
+        sessions = c.value(.sessions, or: 0)
+    }
+}
+
+/// Everything a backup holds, checked and ready to be put into the app.
+public struct BackupContent: Sendable {
+    public var sessions: [SkiSession] = []
+    public var laps: [SkiLap] = []
+    public var photos: [SkiPhoto] = []
+    public var mountains: [Mountain] = []
+    public var settings: AppSettings?
+    /// The GPS points of each day as they are stored, by the id of the day.
+    public var tracks: [String: Data] = [:]
+
+    public init(
+        sessions: [SkiSession] = [], laps: [SkiLap] = [], photos: [SkiPhoto] = [], mountains: [Mountain] = [],
+        settings: AppSettings? = nil, tracks: [String: Data] = [:]
+    ) {
+        self.sessions = sessions
+        self.laps = laps
+        self.photos = photos
+        self.mountains = mountains
+        self.settings = settings
+        self.tracks = tracks
+    }
 }
 
 private struct IosBackupData: Codable {
@@ -50,6 +89,23 @@ private struct IosBackupData: Codable {
     var photos: [SkiPhoto]
     var mountains: [Mountain]
     var settings: AppSettings?
+
+    init(sessions: [SkiSession], laps: [SkiLap], photos: [SkiPhoto], mountains: [Mountain], settings: AppSettings?) {
+        self.sessions = sessions
+        self.laps = laps
+        self.photos = photos
+        self.mountains = mountains
+        self.settings = settings
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessions = try c.decode(Lossy<SkiSession>.self, forKey: .sessions).elements
+        laps = c.optional(.laps, as: Lossy<SkiLap>.self)?.elements ?? []
+        photos = c.optional(.photos, as: Lossy<SkiPhoto>.self)?.elements ?? []
+        mountains = c.optional(.mountains, as: Lossy<Mountain>.self)?.elements ?? []
+        settings = c.optional(.settings)
+    }
 }
 
 /// Full backup ZIP, GPX ZIP, CSV exports, and auto-sniffing importer (`.gpx`, `.skiz`, `.zip`).
@@ -60,33 +116,26 @@ public enum DataManager {
     public static func makeBackupZip(repository: SkiLogRepository) throws -> Data {
         let finished = repository.sessions.filter(\.isFinished)
         let idSet = Set(finished.map(\.id))
-        let manifest = BackupManifest(
-            createdAt: Int64(Date().timeIntervalSince1970 * 1000),
-            sessions: finished.count
-        )
-        let dataObj = IosBackupData(
+        let laps = repository.laps.filter { idSet.contains($0.sessionId) }
+        let mountains = repository.userMountains
+        let settings = repository.settings
+        let own = IosBackupData(
             sessions: finished,
-            laps: repository.laps.filter { idSet.contains($0.sessionId) },
+            laps: laps,
             photos: repository.photos.filter { idSet.contains($0.sessionId) },
-            mountains: repository.userMountains,
-            settings: repository.settings
+            mountains: mountains,
+            settings: settings
         )
+        let tracks = finished.compactMap { s in repository.loadTrackBlob(for: s.id).map { (id: s.id, data: $0) } }
+        let counts = Dictionary(tracks.map { ($0.id, TrackCodec.pointCount($0.data)) }, uniquingKeysWith: { first, _ in first })
+        let forAndroid = AndroidBackup(sessions: finished, laps: laps, mountains: mountains, settings: settings) { counts[$0] ?? 0 }
 
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let manifestData = try encoder.encode(manifest)
-        let jsonData = try encoder.encode(dataObj)
-
-        var entries: [ZipEntry] = [
-            ZipEntry(name: "manifest.json", data: manifestData),
-            ZipEntry(name: "ios_data.json", data: jsonData)
+        var entries = [
+            ZipEntry(name: "manifest.json", data: try JSONEncoder().encode(BackupManifest(sessions: finished.count))),
+            ZipEntry(name: "ios_data.json", data: try SkiLogJson.encoder().encode(own)),
+            ZipEntry(name: "data.json", data: try JSONEncoder().encode(forAndroid))
         ]
-
-        for s in finished {
-            if let blob = repository.loadTrackBlob(for: s.id) {
-                entries.append(ZipEntry(name: "tracks/\(s.id).skt", data: blob))
-            }
-        }
+        for track in tracks { entries.append(ZipEntry(name: "tracks/\(track.id).skt", data: track.data)) }
         return try ZipArchive.write(entries: entries)
     }
 
@@ -194,13 +243,17 @@ public enum DataManager {
     }
 
     private static func csvCell(_ s: String) -> String {
-        if s.contains(",") || s.contains("\"") || s.contains("\n") {
-            return "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-        }
-        return s
+        // A spreadsheet runs a cell that begins with one of these as a formula. With the quote it stays text.
+        let text = "=+-@".contains(s.first ?? " ") ? "'" + s : s
+        guard text.contains(where: { $0 == "," || $0 == "\"" || $0.isNewline }) else { return text }
+        return "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
-    // MARK: - Auto-sniffing Import (.gpx, .skiz, .zip backup or archive)
+    // MARK: - Import (.gpx, .skiz, a backup, or a zip of those)
+
+    /// A shorter recording than this isn't a ski day.
+    private static let minImportPoints = 30
+    private static let minImportMs: Int64 = 2 * 60_000
 
     public static func importData(
         _ data: Data,
@@ -209,143 +262,149 @@ public enum DataManager {
         repository: SkiLogRepository
     ) throws -> ImportReport {
         let cfg = SegmenterConfig.forSensitivity(repository.settings.sensitivity)
-        if ZipArchive.isZip(data) {
-            let entries = try ZipArchive.read(data: data)
-            let names = entries.map(\.name)
-            if names.contains("manifest.json") {
-                return try importBackupZip(entries: entries, mode: mode, repository: repository)
-            } else if Skiz.looksLikeSkiz(entryNames: names) {
-                return try importSkiz(data: data, fileName: fileName, cfg: cfg, repository: repository)
-            } else {
-                // Archive of .gpx / .skiz files
-                var added = 0
-                var skipped = 0
-                var warnings: [String] = []
-                var lastId: String? = nil
-                for e in entries {
-                    let lower = e.name.lowercased()
-                    if lower.hasSuffix(".gpx") {
-                        do {
-                            let r = try importGpx(data: e.data, fileName: e.name, cfg: cfg, repository: repository)
-                            added += r.added; skipped += r.skipped; warnings.append(contentsOf: r.warnings)
-                            if let lid = r.lastId { lastId = lid }
-                        } catch {
-                            warnings.append("\(e.name): \(error.localizedDescription)")
-                        }
-                    } else if lower.hasSuffix(".skiz") {
-                        do {
-                            let r = try importSkiz(data: e.data, fileName: e.name, cfg: cfg, repository: repository)
-                            added += r.added; skipped += r.skipped; warnings.append(contentsOf: r.warnings)
-                            if let lid = r.lastId { lastId = lid }
-                        } catch {
-                            warnings.append("\(e.name): \(error.localizedDescription)")
-                        }
-                    }
-                }
-                return ImportReport(added: added, skipped: skipped, warnings: warnings, lastId: lastId)
-            }
-        } else {
+        guard ZipArchive.isZip(data) else {
             return try importGpx(data: data, fileName: fileName, cfg: cfg, repository: repository)
         }
+        let entries = try ZipArchive.read(data: data)
+        let names = entries.map(\.name)
+        if names.contains("manifest.json") {
+            return try importBackupZip(entries: entries, mode: mode, repository: repository)
+        }
+        if Skiz.looksLikeSkiz(entryNames: names) {
+            return try importSkiz(data: data, fileName: fileName, cfg: cfg, repository: repository)
+        }
+        return importArchive(entries, cfg: cfg, repository: repository)
     }
 
-    private static func importBackupZip(entries: [ZipEntry], mode: ImportMode, repository: SkiLogRepository) throws -> ImportReport {
-        let byName = Dictionary(uniqueKeysWithValues: entries.map { ($0.name, $0.data) })
-        guard let manifestData = byName["manifest.json"] else {
-            throw ImportError.invalidFile("That zip isn't a SkiLog backup.")
-        }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let manifest = try? decoder.decode(BackupManifest.self, from: manifestData),
-              manifest.app == "skilog" else {
-            throw ImportError.invalidFile("That zip isn't a SkiLog backup.")
-        }
-
-        if mode == .replace {
-            repository.eraseAll()
-        }
-
+    private static func importArchive(_ entries: [ZipEntry], cfg: SegmenterConfig, repository: SkiLogRepository) -> ImportReport {
         var added = 0
         var skipped = 0
         var warnings: [String] = []
-        var lastId: String? = nil
+        var lastId: String?
+        var usable = 0
+        for entry in entries {
+            // A Mac adds a hidden "._" file next to each real one.
+            let name = (entry.name as NSString).lastPathComponent
+            let ending = (name as NSString).pathExtension.lowercased()
+            guard !name.hasPrefix("."), ending == "gpx" || ending == "skiz" else { continue }
+            usable += 1
+            do {
+                let read = ending == "gpx" ? importGpx : importSkiz
+                let r = try read(entry.data, name, cfg, repository)
+                added += r.added
+                skipped += r.skipped
+                warnings += r.warnings
+                lastId = r.lastId ?? lastId
+            } catch {
+                warnings.append("\(name): \(error.localizedDescription)")
+            }
+        }
+        if usable == 0 { warnings.append("There are no GPX or Ski Tracks files in that zip.") }
+        return ImportReport(added: added, skipped: skipped, warnings: warnings, lastId: lastId)
+    }
 
-        if let iosData = byName["ios_data.json"],
-           let parsed = try? decoder.decode(IosBackupData.self, from: iosData) {
-            let existing = Set(repository.sessions.map(\.id))
-            for m in parsed.mountains { repository.upsertUserMountain(m) }
-            for s in parsed.sessions {
-                if existing.contains(s.id) { skipped += 1; continue }
-                let trackBlob = byName["tracks/\(s.id).skt"]
-                repository.saveSession(s)
-                if let blob = trackBlob, TrackCodec.isTrack(blob) {
-                    repository.saveTrackBlob(blob, for: s.id)
+    private static func importBackupZip(entries: [ZipEntry], mode: ImportMode, repository: SkiLogRepository) throws -> ImportReport {
+        let byName = Dictionary(entries.map { ($0.name, $0.data) }, uniquingKeysWith: { first, _ in first })
+        guard let manifestData = byName["manifest.json"],
+              let manifest = try? JSONDecoder().decode(BackupManifest.self, from: manifestData),
+              manifest.app == "skilog" else {
+            throw ImportError.invalidFile("That zip isn't a SkiLog backup.")
+        }
+        guard manifest.formatVersion <= BackupManifest.newestFormat else {
+            throw ImportError.invalidFile("That backup was made by a newer version of SkiLog. Update the app first.")
+        }
+
+        // Everything is read and checked before anything here is touched.
+        var content: BackupContent
+        if let own = byName["ios_data.json"].flatMap({ try? SkiLogJson.decoder().decode(IosBackupData.self, from: $0) }) {
+            content = BackupContent(sessions: own.sessions, laps: own.laps, photos: own.photos, mountains: own.mountains, settings: own.settings)
+        } else if let android = byName["data.json"].flatMap({ try? JSONDecoder().decode(AndroidBackup.self, from: $0) }) {
+            content = android.content(catalog: repository.catalog)
+        } else {
+            throw ImportError.invalidFile("The data in that backup can't be read.")
+        }
+        guard !content.sessions.isEmpty || manifest.sessions == 0 else {
+            throw ImportError.invalidFile("None of the days in that backup can be read.")
+        }
+
+        var warnings: [String] = []
+        let unreadable = manifest.sessions - content.sessions.count
+        if unreadable > 0 { warnings.append("\(unreadable) of the days in the backup can't be read.") }
+        for session in content.sessions {
+            if let track = byName["tracks/\(session.id).skt"], (try? TrackCodec.decode(track)) != nil {
+                content.tracks[session.id] = track
+            } else if session.source == .recorded || byName["tracks/\(session.id).skt"] != nil {
+                warnings.append("\(session.displayTitle) (\(session.localDateKey)) has no GPS points in the backup.")
+            }
+        }
+        let withPicture = content.photos.filter { repository.hasPicture($0) }
+        if withPicture.count < content.photos.count {
+            let missing = content.photos.count - withPicture.count
+            warnings.append("\(missing == 1 ? "1 photo is" : "\(missing) photos are") not on this phone. A backup doesn't contain the pictures.")
+            content.photos = withPicture
+        }
+
+        let result = repository.restore(content, replacing: mode == .replace)
+        return ImportReport(added: result.added, skipped: result.skipped, warnings: warnings, lastId: content.sessions.last?.id)
+    }
+
+    public static func importGpx(data: Data, fileName: String, cfg: SegmenterConfig, repository: SkiLogRepository) throws -> ImportReport {
+        var added = 0
+        var skipped = 0
+        var warnings: [String] = []
+        var lastId: String?
+        let label = fileName.isEmpty ? "That file" : fileName
+        for gt in try Gpx.read(data: data) {
+            for dayTrack in Gpx.splitOnGaps(track: gt.track) {
+                let named = gt.name.lowercased() == "untitled" ? "" : gt.name
+                switch importTrack(
+                    dayTrack, title: named, titleWithoutMountain: (fileName as NSString).deletingPathExtension, notes: "",
+                    sport: repository.settings.sport.rawValue, rating: 0, conditions: "",
+                    timeZoneId: TimeZone.current.identifier, cfg: cfg, repository: repository
+                ) {
+                case .added(let id): added += 1; lastId = id
+                case .alreadyHere: skipped += 1
+                case .tooShort: warnings.append("\(label): a part too short to be a ski day was left out.")
                 }
-                added += 1
-                lastId = s.id
-            }
-            for lap in parsed.laps { repository.addLap(lap) }
-            for photo in parsed.photos { repository.addPhoto(photo) }
-            if mode == .replace, let restoredSettings = parsed.settings {
-                repository.updateSettings { $0 = restoredSettings }
-            }
-            return ImportReport(added: added, skipped: skipped, warnings: warnings, lastId: lastId)
-        }
-
-        // Fallback: Android backup zip with tracks/*.skt — import each track cleanly via Segmenter
-        let cfg = SegmenterConfig.forSensitivity(repository.settings.sensitivity)
-        let trackEntries = entries.filter { $0.name.hasPrefix("tracks/") && $0.name.hasSuffix(".skt") }
-        guard !trackEntries.isEmpty else {
-            throw ImportError.invalidFile("The backup has no tracks in it.")
-        }
-        for te in trackEntries {
-            if let track = try? TrackCodec.decode(te.data), track.count >= 2 {
-                let res = importTrack(track, title: "", notes: "Imported from SkiLog backup", sport: repository.settings.sport.rawValue, rating: 0, conditions: "", timeZoneId: TimeZone.current.identifier, cfg: cfg, repository: repository)
-                if res.added { added += 1; lastId = res.id } else { skipped += 1 }
-            } else {
-                warnings.append("Skipped unreadable track \(te.name).")
             }
         }
         return ImportReport(added: added, skipped: skipped, warnings: warnings, lastId: lastId)
     }
 
-    public static func importGpx(data: Data, fileName: String, cfg: SegmenterConfig, repository: SkiLogRepository) throws -> ImportReport {
-        let gpxTracks = try Gpx.read(data: data)
-        var added = 0
-        var skipped = 0
-        var lastId: String? = nil
-        let baseTitle = (fileName as NSString).deletingPathExtension
-        for gt in gpxTracks {
-            for dayTrack in Gpx.splitOnGaps(track: gt.track) where dayTrack.count >= 2 {
-                let title = gt.name.isEmpty ? baseTitle : gt.name
-                let res = importTrack(dayTrack, title: title, notes: "", sport: repository.settings.sport.rawValue, rating: 0, conditions: "", timeZoneId: TimeZone.current.identifier, cfg: cfg, repository: repository)
-                if res.added { added += 1; lastId = res.id } else { skipped += 1 }
-            }
-        }
-        return ImportReport(added: added, skipped: skipped, lastId: lastId)
-    }
-
     public static func importSkiz(data: Data, fileName: String, cfg: SegmenterConfig, repository: SkiLogRepository) throws -> ImportReport {
         let day = try Skiz.read(data: data)
-        let notes = day.name.isEmpty ? "" : "Imported from Ski Tracks: \(day.name)"
-        let sport = day.isSnowboard ? Sport.snowboard.rawValue : Sport.ski.rawValue
-        let res = importTrack(
+        let label = fileName.isEmpty ? (day.name.isEmpty ? "That file" : day.name) : fileName
+        guard day.isSnowSport else {
+            return ImportReport(added: 0, skipped: 0, warnings: ["\(label): \(day.activity) isn't skiing or snowboarding, so it was left out."])
+        }
+        switch importTrack(
             day.track,
             title: day.description.isEmpty ? day.name : day.description,
-            notes: notes,
-            sport: sport,
+            titleWithoutMountain: "",
+            notes: day.name.isEmpty ? "" : "Imported from Ski Tracks: \(day.name)",
+            sport: day.isSnowboard ? Sport.snowboard.rawValue : Sport.ski.rawValue,
             rating: day.rating,
             conditions: day.conditions,
             timeZoneId: day.timeZoneId ?? TimeZone.current.identifier,
             cfg: cfg,
             repository: repository
-        )
-        return ImportReport(added: res.added ? 1 : 0, skipped: res.added ? 0 : 1, lastId: res.id)
+        ) {
+        case .added(let id): return ImportReport(added: 1, skipped: 0, lastId: id)
+        case .alreadyHere: return ImportReport(added: 0, skipped: 1)
+        case .tooShort: return ImportReport(added: 0, skipped: 0, warnings: ["\(label) is too short to be a ski day and was left out."])
+        }
+    }
+
+    private enum TrackResult {
+        case added(id: String)
+        case alreadyHere
+        case tooShort
     }
 
     private static func importTrack(
         _ track: Track,
         title: String,
+        titleWithoutMountain: String,
         notes: String,
         sport: String,
         rating: Int,
@@ -353,13 +412,10 @@ public enum DataManager {
         timeZoneId: String,
         cfg: SegmenterConfig,
         repository: SkiLogRepository
-    ) -> (added: Bool, id: String?) {
-        // Deduplicate: skip if a session already exists within 2 minutes of the same start & end time
-        let dup = repository.sessions.contains { existing in
-            abs(existing.startTimeMs - track.startTime) < 120_000 &&
-            abs((existing.endTimeMs ?? existing.startTimeMs) - track.endTime) < 120_000
-        }
-        if dup { return (false, nil) }
+    ) -> TrackResult {
+        guard track.count >= minImportPoints, track.endTime - track.startTime >= minImportMs else { return .tooShort }
+        // Two apps that record the same day start within a minute or so of each other.
+        if repository.sessions.contains(where: { abs($0.startTimeMs - track.startTime) < 90_000 }) { return .alreadyHere }
 
         let analysis = Segmenter.analyze(track: track, cfg: cfg)
         let mountain = repository.catalog.detect(track: track)
@@ -368,7 +424,7 @@ public enum DataManager {
             endTime: Date(timeIntervalSince1970: Double(track.endTime) / 1000.0),
             timeZoneId: timeZoneId,
             sport: sport,
-            title: title == mountain?.name ? "" : title,
+            title: mountain == nil && title.isEmpty ? titleWithoutMountain : (title == mountain?.name ? "" : title),
             mountain: mountain,
             notes: notes,
             rating: rating,
@@ -378,6 +434,6 @@ public enum DataManager {
             segments: analysis.segments
         )
         repository.saveSession(session, track: track)
-        return (true, session.id)
+        return .added(id: session.id)
     }
 }

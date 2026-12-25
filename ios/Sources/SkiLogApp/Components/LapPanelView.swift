@@ -271,7 +271,10 @@ public struct LapPanelView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(p.onSecondaryContainer)
+                            .frame(width: 44, height: 30)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel("Close")
                 }
                 if let lap {
                     let course = courses.first { c in c.laps.contains { $0.id == lap.id } }

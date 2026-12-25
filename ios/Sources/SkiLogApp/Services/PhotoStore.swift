@@ -61,7 +61,17 @@ public final class PhotoStore: ObservableObject {
     }
 
     #if canImport(UIKit)
-    /// Saves a JPEG image into SkiLog's photo store, optionally mirrors it to the user's Apple Photos library,
+    /// Puts a copy of a new picture into the Photos library. The first time iOS asks whether it may.
+    private func copyToPhotos(_ file: URL) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { answer in
+            guard answer == .authorized || answer == .limited else { return }
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil)
+            }, completionHandler: nil)
+        }
+    }
+
+    /// Saves a picture for a ski day,
     /// resolves its GPS coordinates from the live track or EXIF, and returns the `SkiPhoto` pin.
     public func pinImage(
         _ image: UIImage,
@@ -89,13 +99,8 @@ public final class PhotoStore: ObservableObject {
             return nil
         }
 
-        // Best-effort save to Apple Photos library when authorized
-        let auth = PHPhotoLibrary.authorizationStatus(for: .addOnly)
-        if auth == .authorized || auth == .limited {
-            PHPhotoLibrary.shared().performChanges({
-                PHAssetChangeRequest.creationRequestForAsset(from: image)
-            }, completionHandler: nil)
-        }
+        // A picture that was picked from Photos is there already.
+        if UIImagePickerController.isSourceTypeAvailable(.camera) { copyToPhotos(dest) }
 
         return SkiPhoto(
             sessionId: sessionId,
@@ -111,23 +116,25 @@ public final class PhotoStore: ObservableObject {
     public func thumbnail(for photo: SkiPhoto, maxPixel: CGFloat = 180) -> UIImage? {
         let key = "\(photo.fileName)-\(Int(maxPixel))" as NSString
         if let cached = thumbCache.object(forKey: key) { return cached }
+        guard let img = Self.load(fileURL(for: photo), maxPixel: maxPixel) else { return nil }
+        thumbCache.setObject(img, forKey: key)
+        return img
+    }
+
+    /// The picture, big enough for the screen and for zooming in. Not on the main thread: it takes a moment.
+    public func fullImage(for photo: SkiPhoto) async -> UIImage? {
         let url = fileURL(for: photo)
+        return await Task.detached(priority: .userInitiated) { Self.load(url, maxPixel: 2600) }.value
+    }
+
+    private static func load(_ url: URL, maxPixel: CGFloat) -> UIImage? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
             kCGImageSourceCreateThumbnailWithTransform: true
         ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
-        let img = UIImage(cgImage: cg)
-        thumbCache.setObject(img, forKey: key)
-        return img
-    }
-
-    public func fullImage(for photo: SkiPhoto) -> UIImage? {
-        let url = fileURL(for: photo)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return UIImage(data: data)
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary).map { UIImage(cgImage: $0) }
     }
     #endif
 }
@@ -222,6 +229,7 @@ public struct PhotoStripView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Photo from \(Fmt.time(photo.takenAtMs, timeZone: timeZone))\(photo.caption.isEmpty ? "" : ", " + photo.caption)")
                 }
             }
         }
@@ -248,6 +256,12 @@ public struct PhotoViewerSheet: View {
     let onRemove: (() -> Void)?
 
     @State private var scale: CGFloat = 1.0
+    @State private var scaleBefore: CGFloat = 1.0
+    #if canImport(UIKit)
+    @State private var picture: UIImage? = nil
+    #endif
+    @State private var isLoading = true
+    @State private var caption: String
     @State private var editingCaption = false
     @State private var draftCaption = ""
     @State private var confirmRemove = false
@@ -266,6 +280,7 @@ public struct PhotoViewerSheet: View {
         self.timeZone = timeZone
         self.onUpdateCaption = onUpdateCaption
         self.onRemove = onRemove
+        _caption = State(initialValue: photo.caption)
     }
 
     public var body: some View {
@@ -286,19 +301,26 @@ public struct PhotoViewerSheet: View {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(p.surfaceContainerHigh)
                     #if canImport(UIKit)
-                    if let img = photoStore.fullImage(for: photo) {
+                    if let img = picture {
                         Image(uiImage: img)
                             .resizable()
                             .scaledToFit()
                             .scaleEffect(scale)
                             .gesture(
                                 MagnificationGesture()
-                                    .onChanged { val in scale = max(1.0, min(4.0, val)) }
-                                    .onEnded { _ in if scale < 1.05 { withAnimation { scale = 1.0 } } }
+                                    .onChanged { val in scale = max(1.0, min(4.0, scaleBefore * val)) }
+                                    .onEnded { _ in
+                                        if scale < 1.05 { withAnimation { scale = 1.0 } }
+                                        scaleBefore = scale
+                                    }
                             )
                             .onTapGesture(count: 2) {
                                 withAnimation { scale = scale > 1.1 ? 1.0 : 2.2 }
+                                scaleBefore = scale
                             }
+                            .accessibilityLabel(caption.isEmpty ? "Photo" : caption)
+                    } else if isLoading {
+                        ProgressView()
                     } else {
                         missingPlaceholder
                     }
@@ -309,34 +331,20 @@ public struct PhotoViewerSheet: View {
                 .frame(maxHeight: 380)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-                if !photo.caption.isEmpty {
-                    Text(photo.caption)
+                if !caption.isEmpty {
+                    Text(caption)
                         .font(.system(size: 15))
                         .foregroundColor(p.onSurface)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .onTapGesture {
-                            if onUpdateCaption != nil {
-                                draftCaption = photo.caption
-                                editingCaption = true
-                            }
-                        }
-                } else if onUpdateCaption != nil {
-                    Button("Add caption") {
-                        draftCaption = photo.caption
-                        editingCaption = true
-                    }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(p.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 HStack(spacing: 10) {
                     if onUpdateCaption != nil {
                         Button {
-                            draftCaption = photo.caption
+                            draftCaption = caption
                             editingCaption = true
                         } label: {
-                            Label(photo.caption.isEmpty ? "Add caption" : "Edit caption", systemImage: "pencil")
+                            Label(caption.isEmpty ? "Add caption" : "Edit caption", systemImage: "pencil")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
@@ -345,7 +353,7 @@ public struct PhotoViewerSheet: View {
                         Button(role: .destructive) {
                             confirmRemove = true
                         } label: {
-                            Label("Remove pin", systemImage: "trash")
+                            Label("Delete photo", systemImage: "trash")
                         }
                         .buttonStyle(.bordered)
                     }
@@ -355,6 +363,12 @@ public struct PhotoViewerSheet: View {
             }
             .padding(16)
             .background(p.background.ignoresSafeArea())
+            .task {
+                #if canImport(UIKit)
+                picture = await photoStore.fullImage(for: photo)
+                #endif
+                isLoading = false
+            }
             .navigationTitle("Photo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -364,17 +378,20 @@ public struct PhotoViewerSheet: View {
             }
             .alert("Photo caption", isPresented: $editingCaption) {
                 TextField("Caption", text: $draftCaption)
-                Button("Save") { onUpdateCaption?(draftCaption) }
+                Button("Save") {
+                    caption = draftCaption.trimmingCharacters(in: .whitespacesAndNewlines)
+                    onUpdateCaption?(caption)
+                }
                 Button("Cancel", role: .cancel) {}
             }
-            .alert("Remove photo pin?", isPresented: $confirmRemove) {
-                Button("Remove", role: .destructive) {
+            .alert("Delete this photo?", isPresented: $confirmRemove) {
+                Button("Delete", role: .destructive) {
                     onRemove?()
                     dismiss()
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This removes the marker from this ski day. The picture itself stays in your Photos library.")
+                Text("It is taken out of this ski day and deleted from SkiLog. If a copy was saved to your Photos library, that one stays.")
             }
         }
     }

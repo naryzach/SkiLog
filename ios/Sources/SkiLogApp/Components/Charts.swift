@@ -173,15 +173,10 @@ public struct BarChartView: View {
                             .position(x: min(max(70, cx), max(70, geo.size.width - 70)), y: 12)
                     }
                 }
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { val in
-                            let slot = geo.size.width / CGFloat(points.count)
-                            let idx = max(0, min(points.count - 1, Int(val.location.x / slot)))
-                            selected = idx
-                        }
-                )
+                .scrubbing { x in
+                    let slot = max(1, geo.size.width) / CGFloat(points.count)
+                    selected = max(0, min(points.count - 1, Int(x / slot)))
+                }
             }
             .frame(height: height)
         }
@@ -286,16 +281,12 @@ public struct LineChartView: View {
                     TooltipBadge(text: "\(selPt.label)  \(valueFormat(selPt.y))")
                         .position(x: min(max(65, px(selPt)), max(65, geo.size.width - 65)), y: 12)
                 }
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { val in
-                            let targetX = minX + Double((val.location.x - leftPad) / w) * (maxX - minX)
-                            if let idx = points.indices.min(by: { abs(points[$0].x - targetX) < abs(points[$1].x - targetX) }) {
-                                selected = idx
-                            }
-                        }
-                )
+                .scrubbing { x in
+                    let targetX = minX + Double((x - leftPad) / w) * (maxX - minX)
+                    if let idx = points.indices.min(by: { abs(points[$0].x - targetX) < abs(points[$1].x - targetX) }) {
+                        selected = idx
+                    }
+                }
             }
             .frame(height: height)
         }
@@ -420,26 +411,21 @@ public struct ProfileChartView: View {
                             .position(x: min(max(70, cx), max(70, geo.size.width - 70)), y: 12)
                     }
                 }
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { val in
-                            let frac = max(0.0, min(1.0, Double((val.location.x - leftPad) / w)))
-                            let targetTime = t0 + Int64(frac * Double(t1 - t0))
-                            var best = 0
-                            var bestD = Int64.max
-                            for i in 0..<series.count {
-                                let d = abs(series.times[i] - targetTime)
-                                if d < bestD { bestD = d; best = i }
-                            }
-                            cursorIdx = best
-                            onCursor(series.times[best])
-                        }
-                        .onEnded { _ in
-                            cursorIdx = nil
-                            onCursor(nil)
-                        }
-                )
+                .scrubbing { x in
+                    let frac = max(0.0, min(1.0, Double((x - leftPad) / w)))
+                    let targetTime = t0 + Int64(frac * Double(t1 - t0))
+                    var best = 0
+                    var bestD = Int64.max
+                    for i in 0..<series.count {
+                        let d = abs(series.times[i] - targetTime)
+                        if d < bestD { bestD = d; best = i }
+                    }
+                    cursorIdx = best
+                    onCursor(series.times[best])
+                } ended: {
+                    cursorIdx = nil
+                    onCursor(nil)
+                }
             }
             .frame(height: height)
         }
@@ -562,14 +548,9 @@ public struct SeriesChartView: View {
                                 .position(x: min(max(90, px(cxVal)), max(90, geo.size.width - 90)), y: 12)
                         }
                     }
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { val in
-                                let frac = max(0.0, min(1.0, Double((val.location.x - leftPad) / w)))
-                                cursorX = frac * maxX
-                            }
-                    )
+                    .scrubbing { x in
+                        cursorX = max(0.0, min(1.0, Double((x - leftPad) / w))) * maxX
+                    }
                 }
                 .frame(height: height)
 

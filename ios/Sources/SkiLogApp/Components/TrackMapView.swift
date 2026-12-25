@@ -343,7 +343,7 @@ public struct TrackMapView: View {
                             guard dst.width > 0 && dst.height > 0 else { continue }
 
                             if piece.srcRect.width < TerrainTileStore.tilePx, let cg = piece.image.cgImage {
-                                let scale = piece.image.scale
+                                let scale = CGFloat(cg.width) / TerrainTileStore.tilePx
                                 let cropRect = CGRect(
                                     x: piece.srcRect.minX * scale,
                                     y: piece.srcRect.minY * scale,
@@ -574,12 +574,26 @@ public struct TrackMapView: View {
                     }
                 }
                 .contentShape(Rectangle())
+                // Only a zoomed map takes the finger. Otherwise the page under it could not be scrolled.
                 .gesture(
+                    DragGesture(minimumDistance: 4)
+                        .onChanged { value in
+                            guard pinchStartZoom == nil else { return }
+                            let start = dragStartPan
+                                ?? CGSize(width: pan.width - value.translation.width, height: pan.height - value.translation.height)
+                            dragStartPan = start
+                            pan = CGSize(width: start.width + value.translation.width, height: start.height + value.translation.height)
+                        }
+                        .onEnded { _ in dragStartPan = nil },
+                    including: zoom > 1.001 ? .all : .subviews
+                )
+                .simultaneousGesture(
                     MagnificationGesture()
                         .onChanged { value in
                             if pinchStartZoom == nil {
                                 pinchStartZoom = zoom
                                 pinchStartPan = pan
+                                dragStartPan = nil
                             }
                             let baseZ = pinchStartZoom ?? 1.0
                             let baseP = pinchStartPan ?? .zero
@@ -602,16 +616,6 @@ public struct TrackMapView: View {
                             pinchStartPan = nil
                         }
                 )
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 6)
-                        .onChanged { value in
-                            guard zoom > 1.001 else { return }
-                            if dragStartPan == nil { dragStartPan = pan }
-                            let base = dragStartPan ?? .zero
-                            pan = CGSize(width: base.width + value.translation.width, height: base.height + value.translation.height)
-                        }
-                        .onEnded { _ in dragStartPan = nil }
-                )
                 .onTapGesture(count: 2) {
                     withAnimation(.easeOut(duration: 0.2)) {
                         zoom = 1.0
@@ -621,6 +625,8 @@ public struct TrackMapView: View {
                 .onTapGesture(count: 1) { tap in
                     handleTap(at: tap, geo: currentGeo)
                 }
+                .accessibilityElement()
+                .accessibilityLabel("Map")
             }
 
             // Floating 4-layer style toggle pill
@@ -634,12 +640,14 @@ public struct TrackMapView: View {
                             Text(style.label)
                                 .font(.system(size: 11, weight: active ? .bold : .medium))
                                 .foregroundColor(active ? p.onPrimary : p.onSurfaceVariant)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 8)
                                 .background(active ? p.primary : Color.clear)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Map style \(style.label)")
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }
                 .padding(3)

@@ -66,11 +66,11 @@ public enum Skiz {
             guard !trimmed.isEmpty else { return }
             let f = trimmed.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
             guard f.count >= 4,
-                  let time = Double(f[0]),
+                  let time = Double(f[0]), time > 0, time < 1e11,
                   let lat = Double(f[1]),
                   let lon = Double(f[2]),
                   lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0 && !(lat == 0.0 && lon == 0.0) else { return }
-            let alt = Double(f[3]) ?? .nan
+            let alt = Double(f[3]).flatMap { ($0 > -1_000 && $0 < 10_000) ? $0 : nil } ?? .nan
             let rawSpd = f.count > 5 ? Double(f[5]) : nil
             let spd = (rawSpd.flatMap { ($0 >= 0 && $0 < 150) ? $0 : nil }) ?? .nan
             let rawAcc = f.count > 6 ? Double(f[6]) : nil
@@ -86,7 +86,8 @@ public enum Skiz {
 
         let rawCond = (meta["conditions"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let cond = (rawCond.lowercased() == "unknown" || rawCond.lowercased() == "none") ? "" : rawCond
-        let rating = min(5, max(0, Int(Double((meta["rating"] ?? "").trimmingCharacters(in: .whitespaces)) ?? 0)))
+        let rawRating = Double((meta["rating"] ?? "").trimmingCharacters(in: .whitespaces)) ?? 0
+        let rating = rawRating.isFinite ? Int(min(5, max(0, rawRating))) : 0
 
         return SkizDay(
             track: b.build(),
