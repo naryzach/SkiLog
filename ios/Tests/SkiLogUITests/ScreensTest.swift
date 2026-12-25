@@ -92,7 +92,7 @@ final class ScreensTest: XCTestCase {
         guard choice.waitForExistence(timeout: 5) else { return XCTFail("There is no question with \(name)", line: line) }
         Thread.sleep(forTimeInterval: 0.5)
         choice.tap()
-        if !app.alerts.firstMatch.waitForNonExistence(withTimeout: 2), choice.exists { choice.tap() }
+        if !app.alerts.firstMatch.waitForNonExistence(timeout: 2), choice.exists { choice.tap() }
     }
 
     private func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
