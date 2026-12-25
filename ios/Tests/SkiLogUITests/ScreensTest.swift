@@ -57,6 +57,8 @@ final class ScreensTest: XCTestCase {
     private func tap(_ element: XCUIElement, _ name: String, scroll: Bool = false, line: UInt = #line) {
         if scroll {
             for _ in 0..<12 where !(element.exists && element.isHittable) { app.swipeUp(velocity: .slow) }
+            // Half under the tab bar it counts as reachable, but the tap would go to the bar.
+            if element.exists, element.frame.maxY > app.frame.height - 110 { app.swipeUp(velocity: .slow) }
         }
         guard element.waitForExistence(timeout: 5) else {
             picture("99-missing-\(line)")

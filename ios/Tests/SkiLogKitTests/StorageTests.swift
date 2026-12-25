@@ -180,7 +180,9 @@ final class StorageTests: XCTestCase {
         let here = repository()
         here.saveSession(session("a", t), track: t)
         var zip = try DataManager.makeBackupZip(repository: here)
-        zip[zip.count / 2] ^= 0xFF
+        // The first mention of the name is followed by the track itself. Damage elsewhere can hit a byte that nobody reads.
+        let name = try XCTUnwrap(zip.range(of: Data("tracks/a.skt".utf8)))
+        zip[name.upperBound + 12] ^= 0xFF
         let there = repository("other")
         there.saveSession(session("mine", t), track: t)
         XCTAssertThrowsError(try DataManager.importData(zip, fileName: "b.zip", mode: .replace, repository: there))
