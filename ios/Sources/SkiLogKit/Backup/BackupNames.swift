@@ -22,10 +22,11 @@ public enum BackupNames {
     }
 
     /// The name while the file is still on its way. It never counts as a backup.
-    public static func unfinished(_ name: String) -> String { ".\(name).part" }
+    /// Not `.part`: Nextcloud refuses names that end like that.
+    public static func unfinished(_ name: String) -> String { ".\(name).tmp" }
 
     public static func isUnfinished(_ name: String) -> Bool {
-        name.hasPrefix(".\(prefix)") && name.hasSuffix(".part") && !name.contains("/")
+        name.hasPrefix(".\(prefix)") && name.hasSuffix(".tmp") && !name.contains("/")
     }
 
     /// When a backup was made, from its name.
