@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -75,6 +77,11 @@ fun BackupScreen(onBack: () -> Unit) {
     val vm = appViewModel { BackupViewModel(it) }
     val s by vm.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val view = LocalView.current
+    DisposableEffect(vm.needsScreen) {
+        view.keepScreenOn = vm.needsScreen
+        onDispose { view.keepScreenOn = false }
+    }
     var editing by remember(s.target) { mutableStateOf(if (s.target == BackupTarget.WEBDAV) BackupTarget.WEBDAV else BackupTarget.FOLDER) }
     var autoMenu by remember { mutableStateOf(false) }
 

@@ -35,6 +35,8 @@ class BackupViewModel(private val c: AppContainer) : ViewModel() {
     var folder by mutableStateOf("SkiLog")
 
     var busy by mutableStateOf<String?>(null)
+    /** Android closes the connections when the screen goes off. A backup is prepared for that, the rest is not. */
+    val needsScreen get() = busy != null && busy != BACKING_UP
     var notice by mutableStateOf<Notice?>(null)
     /** Fingerprint of a self-signed certificate waiting for the user's yes/no. */
     var certPrompt by mutableStateOf<String?>(null)
@@ -47,6 +49,8 @@ class BackupViewModel(private val c: AppContainer) : ViewModel() {
             url = s.webDavUrl; user = s.webDavUser; folder = s.webDavFolder
             password = c.secrets.get(SecretStore.WEBDAV_PASSWORD).orEmpty()
         }
+        // one started before this page was opened goes on without it
+        viewModelScope.launch { if (c.backups.isRunningByHand()) follow { c.backups.awaitByHand() } }
     }
 
     private suspend fun update(transform: (BackupSettings) -> BackupSettings) {
@@ -101,12 +105,15 @@ class BackupViewModel(private val c: AppContainer) : ViewModel() {
         notice = Notice("Backups are switched off. Existing backups were left where they are.", false)
     }
 
-    fun backupNow() = viewModelScope.launch {
-        busy = "Backing up..."
-        notice = when (val r = c.backups.runBackup()) {
+    fun backupNow() = viewModelScope.launch { follow { c.backups.backUpNow() } }
+
+    private suspend fun follow(backup: suspend () -> BackupOutcome?) {
+        busy = BACKING_UP; notice = null
+        notice = when (val r = backup()) {
             is BackupOutcome.Success -> Notice("Saved ${r.name}" + if (r.pruned > 0) " and removed ${r.pruned} old backup${if (r.pruned == 1) "" else "s"}." else ".", false)
             is BackupOutcome.Failure -> Notice(r.message, true)
             BackupOutcome.NotConfigured -> Notice("Choose where to back up first.", true)
+            null -> null // the card at the top says how it went
             BackupOutcome.Unchanged -> Notice("Nothing has changed since the last backup.", false)
         }
         busy = null
@@ -128,7 +135,7 @@ class BackupViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun restore(backup: RemoteBackup, mode: ImportMode) = viewModelScope.launch {
-        busy = "Restoring ${backup.name}..."
+        busy = "Restoring ${backup.name}... Keep the app open until it is done."
         remote = null; restoreTarget = null
         notice = try {
             val report = c.backups.restore(backup, mode, SegmenterConfig.forSensitivity(c.settings.current().sensitivity))
@@ -141,5 +148,9 @@ class BackupViewModel(private val c: AppContainer) : ViewModel() {
             Notice("Restore failed: ${e.message ?: e.javaClass.simpleName}", true)
         }
         busy = null
+    }
+
+    private companion object {
+        const val BACKING_UP = "Backing up... You can leave the app, it goes on."
     }
 }

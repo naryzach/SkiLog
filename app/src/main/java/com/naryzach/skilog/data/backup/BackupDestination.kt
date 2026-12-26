@@ -30,13 +30,22 @@ interface BackupDestination {
     suspend fun upload(name: String, file: File)
     suspend fun download(backup: RemoteBackup, target: File)
     suspend fun delete(backup: RemoteBackup)
+
+    /** Clears away what uploads that broke off have left behind. */
+    suspend fun removeUnfinished() {}
 }
 
 object BackupNames {
     private const val PREFIX = "skilog-backup-"
     private const val SUFFIX = ".zip"
+    private const val UNFINISHED = ".tmp" // not .part: Nextcloud refuses names that end like that
 
     fun isBackup(name: String?): Boolean = name != null && name.startsWith(PREFIX) && name.endsWith(SUFFIX)
+
+    /** What a backup is called until all of it has arrived, so that one that broke off is never taken for a backup. */
+    fun unfinished(name: String): String = ".$name$UNFINISHED"
+
+    fun isUnfinished(name: String): Boolean = name.startsWith(".$PREFIX") && name.endsWith(UNFINISHED)
 
     fun forTimestamp(time: java.time.LocalDateTime): String =
         PREFIX + time.format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + SUFFIX

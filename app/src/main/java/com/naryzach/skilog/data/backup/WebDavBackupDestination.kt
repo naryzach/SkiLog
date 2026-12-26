@@ -1,6 +1,11 @@
 package com.naryzach.skilog.data.backup
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.HttpUrl
@@ -59,14 +64,29 @@ class WebDavBackupDestination(
     private fun folderUrl() = urlFor(folderSegments(), directory = true)
     private fun fileUrl(name: String) = urlFor(folderSegments() + name, directory = false)
 
-    private fun request(url: HttpUrl, method: String, body: RequestBody? = null, depth: String? = null): Request =
+    private fun request(url: HttpUrl, method: String, body: RequestBody? = null, depth: String? = null, moveTo: HttpUrl? = null): Request =
         Request.Builder().url(url)
             .header("Authorization", Credentials.basic(user, password, Charsets.UTF_8))
             .apply { depth?.let { header("Depth", it) } }
+            .apply { moveTo?.let { header("Destination", it.toString()); header("Overwrite", "T") } }
             .method(method, body)
             .build()
 
-    private suspend fun <T> call(block: () -> T): T = withContext(Dispatchers.IO) {
+    /** Talks to the server, and hangs up at once when the job or the page that asked for it has ended. */
+    private suspend fun <T> call(block: () -> T): T = coroutineScope {
+        val hangUp = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { http.dispatcher.cancelAll() } }
+        try {
+            withContext(Dispatchers.IO) { translateErrors(block) }
+        } catch (e: BackupException) {
+            ensureActive() // what fails because of hanging up is not an error
+            throw e
+        } finally {
+            hangUp.cancel()
+        }
+    }
+
+    /** Turns network and certificate problems into messages a person can act on. */
+    private fun <T> translateErrors(block: () -> T): T =
         try {
             block()
         } catch (e: BackupException) {
@@ -82,7 +102,6 @@ class WebDavBackupDestination(
         } catch (e: IOException) {
             throw BackupException("Network error: ${e.message ?: e.javaClass.simpleName}", BackupException.Kind.NETWORK, e)
         }
-    }
 
     private fun expect(response: Response, vararg ok: Int) {
         if (response.code in ok) return
@@ -120,7 +139,9 @@ class WebDavBackupDestination(
         "Connected to $description and can write there."
     }
 
-    override suspend fun list(): List<RemoteBackup> = call {
+    override suspend fun list(): List<RemoteBackup> = call { files().filter { BackupNames.isBackup(it.name) } }
+
+    private fun files(): List<RemoteBackup> =
         http.newCall(request(folderUrl(), "PROPFIND", PROPFIND_BODY, depth = "1")).execute().use { r ->
             if (r.code == 404) emptyList()
             else {
@@ -128,14 +149,27 @@ class WebDavBackupDestination(
                 parseMultiStatus(r.body?.string().orEmpty())
             }
         }
-    }
 
+    /** Sends the file under another name and gives it its own when all of it is there: servers keep what they have got of an upload that breaks off. */
     override suspend fun upload(name: String, file: File) {
         call {
             ensureFolder()
-            http.newCall(request(fileUrl(name), "PUT", file.asRequestBody("application/zip".toMediaType()))).execute()
-                .use { expect(it, 200, 201, 204) }
+            val unfinished = fileUrl(BackupNames.unfinished(name))
+            val refused = put(unfinished, file).use { r -> (r.code in 400..499).also { if (!it) expect(r, 200, 201, 204) } }
+            val renamed = !refused && http.newCall(request(unfinished, "MOVE", moveTo = fileUrl(name))).execute().use { it.code in listOf(200, 201, 204) }
+            if (!renamed) {
+                // some servers don't take a name like that, and some can't rename, for example behind a proxy that changes their address
+                http.newCall(request(unfinished, "DELETE")).execute().close()
+                put(fileUrl(name), file).use { expect(it, 200, 201, 204) }
+            }
         }
+    }
+
+    private fun put(url: HttpUrl, file: File): Response =
+        http.newCall(request(url, "PUT", file.asRequestBody("application/zip".toMediaType()))).execute()
+
+    override suspend fun removeUnfinished() {
+        call { files().filter { BackupNames.isUnfinished(it.name) }.forEach { http.newCall(request(fileUrl(it.name), "DELETE")).execute().close() } }
     }
 
     override suspend fun download(backup: RemoteBackup, target: File) {
@@ -166,7 +200,6 @@ class WebDavBackupDestination(
             val href = el.firstText("href") ?: continue
             if (el.getElementsByTagNameNS("*", "collection").length > 0) continue
             val name = java.net.URLDecoder.decode(href.trimEnd('/').substringAfterLast('/'), "UTF-8")
-            if (!BackupNames.isBackup(name)) continue
             val size = el.firstText("getcontentlength")?.trim()?.toLongOrNull() ?: 0L
             val modified = el.firstText("getlastmodified")?.let {
                 runCatching { ZonedDateTime.parse(it.trim(), DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }.getOrNull()

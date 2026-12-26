@@ -52,7 +52,10 @@ are at. Everything stays on the phone unless you back it up.
   the same way, and days you already have are skipped. Out: GPX (one day or all days), CSV of days and of runs, and full backup zips.
 - **Backup** to any folder the system picker can open (Google Drive, OneDrive, Dropbox, Nextcloud, the phone) or to a
   WebDAV NAS (Synology, QNAP, TrueNAS, Unraid, OpenMediaVault, Nextcloud ...). Manual, after every ski day, daily or weekly;
-  keeps the newest N; skips the upload when nothing changed; restore (merge or replace) from any destination.
+  keeps the newest N; skips the upload when nothing changed; restore (merge or replace) from any destination. A backup you start
+  by hand goes on when you leave the app or the screen goes off (it is a job of its own, because Android closes an app's connections
+  a few seconds after that). On a NAS a backup is called `.<name>.tmp` until all of it has arrived, so one that broke off never
+  shows up as a backup; the next good backup clears it away.
 - **Safety nets**: a day is saved to the database as it is recorded, so a killed app or flat battery offers to resume or save
   what it has; optional auto-stop when you've been idle for hours or are clearly driving home (the drive is trimmed off).
 
@@ -93,10 +96,10 @@ gradlew.bat :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:bund
   message that follows it.
 - The release build is shrunk with R8 and signed only when a key is configured (`keystore.properties`, see `RELEASING.md`, which also
   lists the Google Play steps). `PRIVACY.md` is the privacy policy. `SkiLog-debug.apk` in the project folder is a copy of the last debug build.
-- 193 unit tests: the segmenter (including 180 random simulated days and an accuracy check against a noise-free copy of the same
+- 201 unit tests: the segmenter (including 180 random simulated days and an accuracy check against a noise-free copy of the same
   day), the track codec, GPX, mountain matching against the real bundled list, analytics, units, altitude fusion, the
   notification wording (including the fast-lap states), auto-stop, the OpenStreetMap lookup, pinned self-signed HTTPS (against a
-  local test server), and the fast-lap pieces (timing
+  local test server), NAS uploads that break off or are refused, and the fast-lap pieces (timing
   state machine, lap measuring and course matching, the extended track format).
 - `tools/` has the scripts used for testing: `sim_day.py` makes simulated ski days as GPX, `decode_track.py` reads a track out of the app's database, `build_resorts.py` rebuilds `assets/resorts.tsv` from a Wikidata dump.
 

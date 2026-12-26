@@ -1,7 +1,10 @@
 package com.naryzach.skilog.data.backup
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -9,9 +12,12 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.await
+import androidx.work.workDataOf
 import com.naryzach.skilog.SkiLogApp
 import com.naryzach.skilog.core.SegmenterConfig
 import com.naryzach.skilog.data.db.AppDatabase
@@ -23,7 +29,9 @@ import com.naryzach.skilog.data.settings.BackupSettings
 import com.naryzach.skilog.data.settings.BackupTarget
 import com.naryzach.skilog.data.settings.SecretStore
 import com.naryzach.skilog.data.settings.SettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -98,6 +106,8 @@ class BackupManager(
             record(BackupOutcome.Success(name, temp.length(), pruned))
         } catch (e: BackupException) {
             record(BackupOutcome.Failure(e.message ?: "Backup failed"))
+        } catch (e: CancellationException) {
+            throw e // Android has stopped the job and starts it again later
         } catch (e: Exception) {
             record(BackupOutcome.Failure("Backup failed: ${e.message ?: e.javaClass.simpleName}"))
         } finally {
@@ -112,6 +122,7 @@ class BackupManager(
         existing.drop(keep.coerceAtLeast(1)).filter { it.name != justWritten }.forEach {
             runCatching { dest.delete(it); removed++ }
         }
+        runCatching { dest.removeUnfinished() }
         return removed
     }
 
@@ -140,6 +151,51 @@ class BackupManager(
             temp.delete()
         }
     }
+
+    // ---- asked for by hand -------------------------------------------------------------------
+
+    /** What came of the last backup started by hand, for the page that waits for it. */
+    @Volatile internal var byHand: BackupOutcome? = null
+
+    /**
+     * Backs up and returns when that is done. It is a job of its own and not part of the page that asks for it: a few seconds after an app has left
+     * the screen, or the screen has gone off, Android closes its connections, and an upload would break off. A job like this one keeps them, and
+     * unlike a foreground service it needs no permission and no declaration on Google Play.
+     */
+    suspend fun backUpNow(): BackupOutcome? {
+        val request = OneTimeWorkRequestBuilder<BackupWorker>()
+            .setInputData(workDataOf(BackupWorker.BY_HAND to true))
+            // older versions of Android have no such jobs, but they close the connections only with the battery saver on
+            .apply { if (Build.VERSION.SDK_INT >= 31) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).setConstraints(networkForByHand()) }
+            .build()
+        WorkManager.getInstance(appContext).enqueueUniqueWork(BY_HAND_WORK, ExistingWorkPolicy.KEEP, request).await()
+        return awaitByHand()
+    }
+
+    /**
+     * With the battery saver on, a job keeps its connections only if it has asked for a network. It is asked for when the phone is online: a phone that
+     * isn't would wait for the internet although the server may be in the same house, or not say that there is no connection.
+     */
+    private suspend fun networkForByHand(): Constraints {
+        val connections = appContext.getSystemService(ConnectivityManager::class.java)
+        val online = connections.getNetworkCapabilities(connections.activeNetwork)
+            ?.let { it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) } == true
+        val needed = online && settings.currentBackup().target == BackupTarget.WEBDAV
+        return Constraints.Builder().setRequiredNetworkType(if (needed) NetworkType.CONNECTED else NetworkType.NOT_REQUIRED).build()
+    }
+
+    /** Waits until the backup started by hand is done. Null if there is none, or if Android has restarted the app in between. */
+    suspend fun awaitByHand(): BackupOutcome? {
+        byHandWork().first { work -> work.all { it.state.isFinished } }
+        return byHand.also { byHand = null }
+    }
+
+    internal suspend fun giveUp(): BackupOutcome =
+        record(BackupOutcome.Failure("The backup was interrupted several times. Try again on a good connection and keep the app open."))
+
+    suspend fun isRunningByHand(): Boolean = byHandWork().first().any { !it.state.isFinished }
+
+    private fun byHandWork() = WorkManager.getInstance(appContext).getWorkInfosForUniqueWorkFlow(BY_HAND_WORK)
 
     // ---- scheduling --------------------------------------------------------------------------
 
@@ -181,16 +237,28 @@ class BackupManager(
 
     companion object {
         const val PERIODIC_WORK = "skilog-auto-backup"
+        const val BY_HAND_WORK = "skilog-backup-by-hand"
         const val AFTER_DAY_WORK = "skilog-backup-after-day"
     }
 }
 
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val container = (applicationContext as SkiLogApp).container
-        return when (container.backups.runBackup(onlyIfChanged = true)) {
+        val backups = (applicationContext as SkiLogApp).container.backups
+        if (inputData.getBoolean(BY_HAND, false)) {
+            backups.byHand = null
+            // when Android stops the job, because the network is gone or it takes too long, it starts it again from the beginning: not for ever
+            backups.byHand = if (runAttemptCount < 3) backups.runBackup() else backups.giveUp()
+            return Result.success() // what went wrong is on the page, and the person decides when to try again
+        }
+        return when (backups.runBackup(onlyIfChanged = true)) {
             is BackupOutcome.Success, BackupOutcome.NotConfigured, BackupOutcome.Unchanged -> Result.success()
             is BackupOutcome.Failure -> if (runAttemptCount < 3) Result.retry() else Result.failure()
         }
+    }
+
+    companion object {
+        /** Set for a backup the person has asked for. */
+        const val BY_HAND = "by_hand"
     }
 }
