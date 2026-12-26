@@ -16,7 +16,17 @@ final class ScreensTest: XCTestCase {
 
     /// Leaves the reason and what was on the screen next to the pictures. The build prints it.
     override func record(_ issue: XCTIssue) {
-        if let folder = ProcessInfo.processInfo.environment["SCREENS"], !isReporting {
+        // SwiftUI says this about its own bar above the keyboard, which has no size yet when it comes up.
+        // It is left out before the app is asked for anything, because asking can bring up the next message.
+        if issue.compactDescription.contains("Invalid frame dimension") { return }
+        let folder = ProcessInfo.processInfo.environment["SCREENS"]
+        if let folder, isReporting {
+            // Something went wrong while the reason was being written down. Without this, nobody would know what.
+            let file = URL(fileURLWithPath: folder).appendingPathComponent("problem-\(name.suffix(14).filter(\.isLetter))-\(ProcessInfo.processInfo.processIdentifier).txt")
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            try? Data("\(name), while reporting: \(issue.compactDescription)\n".utf8).write(to: file)
+        }
+        if let folder, !isReporting {
             isReporting = true
             defer { isReporting = false }
             let width = Int(min(app.frame.width, app.frame.height))
@@ -25,8 +35,6 @@ final class ScreensTest: XCTestCase {
             try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             try? Data(report.utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent("problem-\(width)-\(line).txt"))
         }
-        // SwiftUI says this about its own bar above the keyboard, which has no size yet when it comes up.
-        if issue.compactDescription.contains("Invalid frame dimension"), app.keyboards.count > 0 || issue.sourceCodeContext.location == nil { return }
         super.record(issue)
     }
 
