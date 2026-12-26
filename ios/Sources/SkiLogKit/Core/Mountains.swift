@@ -80,15 +80,17 @@ public final class MountainCatalog: @unchecked Sendable {
 
     /// Name search: prefix matches rank above substring/region matches.
     public func search(query: String, limit: Int = 40) -> [Mountain] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // "Kitzbuhel" finds Kitzbühel, too.
+        func plain(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+        let q = plain(query.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !q.isEmpty else { return [] }
         var starts: [Mountain] = []
         var contains: [Mountain] = []
         for m in all {
-            let n = m.name.lowercased()
+            let n = plain(m.name)
             if n.hasPrefix(q) {
                 starts.append(m)
-            } else if n.contains(q) || m.region.lowercased().contains(q) || m.country.lowercased().contains(q) {
+            } else if n.contains(q) || plain(m.region).contains(q) || plain(m.country).contains(q) {
                 contains.append(m)
             }
         }

@@ -190,10 +190,10 @@ final class ScreensTest: XCTestCase {
         // The first letters get lost while the keyboard is still coming up.
         _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
         Thread.sleep(forTimeInterval: 0.7)
-        search.typeText("Zermatt")
+        search.typeText("Verbier")
         picture("27-search")
-        tap(button(startingWith: "Zermatt"), "Zermatt")
-        XCTAssertTrue(app.navigationBars.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Zermatt'")).firstMatch.waitForExistence(timeout: 5))
+        tap(button(startingWith: "Verbier"), "Verbier")
+        XCTAssertTrue(app.navigationBars.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Verbier'")).firstMatch.waitForExistence(timeout: 5))
         for _ in 0..<8 where !button(startingWith: "1, Lap 1").isHittable { app.swipeUp() }
         tap(button(startingWith: "·, Lap 1"), "Lap 1", scroll: true)
         see("First lap on this course")
@@ -213,7 +213,7 @@ final class ScreensTest: XCTestCase {
         picture("42-stats-3")
         tap("Mountains")
         picture("43-mountains")
-        tap(button(startingWith: "Zermatt"), "Zermatt")
+        tap(button(startingWith: "Verbier"), "Verbier")
         picture("44-mountain", after: 2)
         app.swipeUp()
         picture("45-mountain-2", after: 2)

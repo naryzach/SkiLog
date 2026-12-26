@@ -508,12 +508,29 @@ public struct TrackMapView: View {
                     let barPx = CGFloat(barM / mpp)
                     let sy = size.height - 14
                     let sx0: CGFloat = 12
+                    // The map tiles are the same in the dark theme, so what is written on them goes by the map, not by the theme.
+                    let ink: Color
+                    let paper: Color
+                    switch terrainStyle {
+                    case .none:
+                        ink = p.onSurfaceVariant
+                        paper = .clear
+                    case .satellite:
+                        ink = .white
+                        paper = .black.opacity(0.45)
+                    default:
+                        ink = .black.opacity(0.8)
+                        paper = .white.opacity(0.6)
+                    }
+                    let scaleText = ctx.resolve(Text(Units.scaleLabel(m: barM, system: units)).font(.system(size: 10, weight: .medium)).foregroundColor(ink))
+                    let scaleWidth = max(barPx, scaleText.measure(in: size).width)
+                    ctx.fill(Path(roundedRect: CGRect(x: sx0 - 6, y: sy - 21, width: scaleWidth + 12, height: 28), cornerRadius: 6), with: .color(paper))
                     var sb = Path()
                     sb.move(to: CGPoint(x: sx0, y: sy)); sb.addLine(to: CGPoint(x: sx0 + barPx, y: sy))
                     sb.move(to: CGPoint(x: sx0, y: sy - 4)); sb.addLine(to: CGPoint(x: sx0, y: sy + 4))
                     sb.move(to: CGPoint(x: sx0 + barPx, y: sy - 4)); sb.addLine(to: CGPoint(x: sx0 + barPx, y: sy + 4))
-                    ctx.stroke(sb, with: .color(p.onSurfaceVariant), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    ctx.draw(Text(Units.scaleLabel(m: barM, system: units)).font(.system(size: 10, weight: .medium)).foregroundColor(p.onSurfaceVariant), at: CGPoint(x: sx0, y: sy - 12), anchor: .leading)
+                    ctx.stroke(sb, with: .color(ink), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    ctx.draw(scaleText, at: CGPoint(x: sx0, y: sy - 12), anchor: .leading)
 
                     if terrainStyle != .none {
                         let creditText: String
@@ -522,7 +539,10 @@ public struct TrackMapView: View {
                         case .topo: creditText = "© Esri · OpenStreetMap"
                         default: creditText = "© Esri · Maxar"
                         }
-                        ctx.draw(Text(creditText).font(.system(size: 9)).foregroundColor(p.onSurfaceVariant), at: CGPoint(x: size.width - 8, y: size.height - 10), anchor: .trailing)
+                        let credit = ctx.resolve(Text(creditText).font(.system(size: 9)).foregroundColor(ink))
+                        let creditWidth = credit.measure(in: size).width
+                        ctx.fill(Path(roundedRect: CGRect(x: size.width - creditWidth - 13, y: size.height - 18, width: creditWidth + 10, height: 15), cornerRadius: 5), with: .color(paper))
+                        ctx.draw(credit, at: CGPoint(x: size.width - 8, y: size.height - 10), anchor: .trailing)
                     }
                 }
                 .onAppear {

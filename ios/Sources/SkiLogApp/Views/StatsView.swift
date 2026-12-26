@@ -214,7 +214,7 @@ public struct StatsView: View {
                                                     .font(.system(size: 14, weight: .medium))
                                                     .foregroundColor(p.onSurface)
                                                     .lineLimit(1)
-                                                Text("\(Fmt.shortDay(s.startTime, timeZone: s.timeZone)) \(Fmt.year(s.startTime, timeZone: s.timeZone)) · \(Units.height(m: run.verticalM, system: u)) drop")
+                                                Text("\(Fmt.shortDay(s.startTime, timeZone: s.timeZone)), \(Fmt.year(s.startTime, timeZone: s.timeZone)) · \(Units.height(m: run.verticalM, system: u)) drop")
                                                     .font(.system(size: 12))
                                                     .foregroundColor(p.onSurfaceVariant)
                                             }
@@ -365,7 +365,7 @@ public struct StatsView: View {
                             .font(.system(size: 14))
                             .foregroundColor(p.onSurface)
                         let mPart = day.mountainName.isEmpty ? "" : " · \(day.mountainName)"
-                        Text("\(Fmt.shortDay(day.date, timeZone: day.timeZone)) \(Fmt.year(day.date, timeZone: day.timeZone))\(mPart)")
+                        Text("\(Fmt.shortDay(day.date, timeZone: day.timeZone)), \(Fmt.year(day.date, timeZone: day.timeZone))\(mPart)")
                             .font(.system(size: 12))
                             .foregroundColor(p.onSurfaceVariant)
                             .lineLimit(1)

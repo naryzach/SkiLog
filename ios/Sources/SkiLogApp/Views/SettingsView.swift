@@ -245,7 +245,8 @@ public struct SettingsView: View {
             TextField("No goal", text: $goalDraft)
                 .keyboardType(.numberPad)
             Button("Save") {
-                let val = Int(goalDraft.filter(\.isNumber)) ?? 0
+                // By way of Double, because a number that is too long for an Int would count as none.
+                let val = Int(min(366, Double(goalDraft.filter(\.isNumber)) ?? 0))
                 appState.updateSettings { $0.goalDays = val }
             }
             Button("Cancel", role: .cancel) {}

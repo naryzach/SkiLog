@@ -95,7 +95,6 @@ public struct MapView: View {
                 recenterTrigger: recenterTrigger,
                 units: u
             )
-            .ignoresSafeArea(edges: .bottom)
 
             // Floating Action Buttons (bottom-right)
             VStack(spacing: 12) {

@@ -60,7 +60,7 @@ public struct MountainsView: View {
                                             }
                                             .padding(.top, 6)
 
-                                            Text("Last here \(Fmt.shortDay(m.lastDay)) \(Fmt.year(m.lastDay))")
+                                            Text("Last here \(Fmt.shortDay(m.lastDay)), \(Fmt.year(m.lastDay))")
                                                 .font(.system(size: 11))
                                                 .foregroundColor(p.onSurfaceVariant)
                                                 .padding(.top, 2)
