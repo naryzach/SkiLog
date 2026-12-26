@@ -126,7 +126,7 @@ public struct BackupView: View {
 
                 if editingTarget == .webdav {
                     VStack(alignment: .leading, spacing: 8) {
-                        TextField("https://nas.example.com:8443", text: $webDavUrl)
+                        TextField(String("https://nas.example.com:8443"), text: $webDavUrl)
                             .accessibilityLabel("Server address")
                             .textFieldStyle(.roundedBorder)
                             .keyboardType(.URL)
