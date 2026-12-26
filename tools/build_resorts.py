@@ -14,6 +14,17 @@ from collections import OrderedDict
 src, out = sys.argv[1], sys.argv[2]
 data = json.load(open(src, encoding="utf-8"))["results"]["bindings"]
 
+# Corrections to the dump, because these gave a day the wrong name.
+DROP = {
+    "Q1474937",  # Furi, a part of Zermatt
+    "Q7640544",  # Sunnegga Paradise, a part of Zermatt, and in the wrong place
+    "Q137049480",  # Powder Haven, a private part of Powder Mountain in Utah, placed near Whistler
+}
+ADD = [
+    # The town's id. The place is the middle of the ski area, so that every lift on the Swiss side is closest to it.
+    ["Q27494", "Zermatt", 45.99, 7.75, "Switzerland", "Canton of Valais"],
+]
+
 SUFFIXES = (" ski area", " ski resort", " ski & snowboard area", " resort")
 
 
@@ -56,7 +67,7 @@ for b in data:
 
 # collapse duplicates (same name within ~2 km)
 kept = []
-for qid, name, lat, lon, country, adm in rows.values():
+for qid, name, lat, lon, country, adm in [r for r in rows.values() if r[0] not in DROP] + ADD:
     dup = False
     for k in kept:
         if k[1].lower() == name.lower() and abs(k[2] - lat) < 0.02 and abs(k[3] - lon) < 0.03:

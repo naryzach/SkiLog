@@ -1,6 +1,6 @@
 import Foundation
 
-/// Spatial index over the bundled 1,549 ski resorts plus user-added / OSM-discovered mountains.
+/// Spatial index over the bundled 1,547 ski resorts plus user-added / OSM-discovered mountains.
 public final class MountainCatalog: @unchecked Sendable {
     private static let cellDeg: Double = 0.25
 
@@ -134,7 +134,7 @@ public final class MountainCatalog: @unchecked Sendable {
         return result
     }
 
-    /// Loads the bundled 1,549 ski areas from `resorts.tsv` (works in both SPM tests and the Xcode app bundle).
+    /// Loads the bundled 1,547 ski areas from `resorts.tsv` (works in both SPM tests and the Xcode app bundle).
     public static func loadBundledMountains() -> [Mountain] {
         let candidateURLs: [URL?] = [
             bundledResourceURL(),
@@ -169,7 +169,7 @@ public final class MountainCatalog: @unchecked Sendable {
         Mountain(key: "wd:Q1417254", name: "Park City Mountain Resort", region: "Utah", country: "United States", lat: 40.6514, lon: -111.5080),
         Mountain(key: "wd:Q858763", name: "Big Sky Resort", region: "Montana", country: "United States", lat: 45.2858, lon: -111.4012),
         Mountain(key: "wd:Q2269984", name: "Steamboat Ski Resort", region: "Colorado", country: "United States", lat: 40.4572, lon: -106.8045),
-        Mountain(key: "wd:Q68904", name: "Zermatt Matterhorn", region: "Valais", country: "Switzerland", lat: 45.9763, lon: 7.7491),
+        Mountain(key: "wd:Q27494", name: "Zermatt", region: "Canton of Valais", country: "Switzerland", lat: 45.99, lon: 7.75),
         Mountain(key: "wd:Q1325200", name: "Chamonix Mont-Blanc", region: "Haute-Savoie", country: "France", lat: 45.9237, lon: 6.8694),
         Mountain(key: "wd:Q1530932", name: "Niseko United", region: "Hokkaido", country: "Japan", lat: 42.8622, lon: 140.6997)
     ]
