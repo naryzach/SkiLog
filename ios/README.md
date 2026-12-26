@@ -8,7 +8,7 @@ Native iOS (Swift / SwiftUI) app for SkiLog, brought to parity with Android SkiL
 - **Live GPS & Barometer Tracking**: CoreLocation background tracking, `AltitudeFuser` barometer/GPS fusion, real-time `Segmenter` (`LOW`/`NORMAL`/`HIGH`), `AutoStopPolicy`, and crash/interrupted-day recovery.
 - **Fast Laps**: `LapDetector` with lift-aware arming, downhill confirmation, splits (25/50/75/100%), course grouping, and comparison charts.
 - **Interactive Maps & Photos**: 4 map styles (Clean, Trails w/ OpenSnowMap, Topo, Satellite), viewport preservation on live updates, speed-colored runs, EXIF/track-interpolated map photo pins, and `SegmentDetailSheet` with chart-scrubbing map cursor dot.
-- **Days, Mountains & Stats**: Season-grouped days with safer multi-day merging (`MergeRules` + Undo), bundled 1,549-resort catalog + custom/OSM lookup, multi-day mountain heatmaps, GPX/`.skiz`/`.zip` import & export, and WebDAV/folder backup.
+- **Days, Mountains & Stats**: Season-grouped days with safer multi-day merging (`MergeRules` + Undo), bundled 1,547-resort catalog + custom/OSM lookup, multi-day mountain heatmaps, GPX/`.skiz`/`.zip` import & export, and WebDAV/folder backup.
 
 ## Building & Testing
 

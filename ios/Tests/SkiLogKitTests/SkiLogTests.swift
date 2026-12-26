@@ -386,11 +386,11 @@ final class SkiLogTests: XCTestCase {
         XCTAssertNotNil(decoded.sats)
     }
 
-    // MARK: - MountainCatalog (Real 1,549 bundled resorts)
+    // MARK: - MountainCatalog (Real 1,547 bundled resorts)
 
     func testBundledMountainCatalogLoadsAllResorts() {
         let resorts = MountainCatalog.loadBundledMountains()
-        XCTAssertGreaterThan(resorts.count, 1500, "Expected 1,549 bundled resorts from resorts.tsv")
+        XCTAssertGreaterThan(resorts.count, 1500, "Expected 1,547 bundled resorts from resorts.tsv")
         let catalog = MountainCatalog(all: resorts)
 
         XCTAssertEqual(catalog.search(query: " kitzbuhel ").first?.name, "Kitzbühel Alps")
@@ -401,6 +401,13 @@ final class SkiLogTests: XCTestCase {
         // Spatial lookup near Whistler Blackcomb
         let nearest = catalog.nearest(lat: 50.1163, lon: -122.9535)
         XCTAssertNotNil(nearest)
+
+        // Rothorn, Gornergrat and the way up to the Klein Matterhorn, then the Italian side
+        for (lat, lon) in [(46.019, 7.792), (45.983, 7.785), (45.955, 7.726)] {
+            XCTAssertEqual(catalog.nearest(lat: lat, lon: lon)?.name, "Zermatt")
+        }
+        XCTAssertEqual(catalog.nearest(lat: 45.934, lon: 7.709)?.name, "Plan Maison")
+        XCTAssertEqual(catalog.search(query: "zermatt").first?.name, "Zermatt")
 
         // Detect mountain from track
         let track = makeSyntheticDay(cycles: 1, dropM: 100.0)

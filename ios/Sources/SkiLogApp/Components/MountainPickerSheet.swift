@@ -3,7 +3,7 @@ import SwiftUI
 import SkiLogKit
 #endif
 
-/// Search 1,549 bundled resorts + custom mountains, pick nearby resorts, or add a custom mountain at coordinates.
+/// Search 1,547 bundled resorts + custom mountains, pick nearby resorts, or add a custom mountain at coordinates.
 public struct MountainPickerSheet: View {
     @Environment(\.skiPalette) private var p
     @Environment(\.dismiss) private var dismiss

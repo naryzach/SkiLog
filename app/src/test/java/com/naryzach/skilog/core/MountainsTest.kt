@@ -26,6 +26,27 @@ class MountainsTest {
         assertEquals("Whistler Blackcomb", at(50.0800, -122.9500))
     }
 
+    @Test fun aDayInZermattIsCalledZermatt() {
+        fun at(lat: Double, lon: Double) = real.nearest(lat, lon)?.name
+        // Rothorn, Sunnegga, Gornergrat, Schwarzsee, Trockener Steg and the way up to the Klein Matterhorn
+        val places = listOf(46.019 to 7.792, 46.017 to 7.778, 45.983 to 7.785, 45.992 to 7.710, 45.971 to 7.723, 45.955 to 7.726)
+        for ((lat, lon) in places) assertEquals("Zermatt", at(lat, lon))
+        assertEquals("Plan Maison", at(45.934, 7.709)) // on the Italian side
+        assertEquals("Zermatt", real.search("zermatt").first().name)
+    }
+
+    @Test fun powderHavenIsNotInCanada() {
+        assertNull(real.nearest(50.1472, -123.2770))
+        assertEquals("Powder Mountain", real.nearest(41.37, -111.77)?.name)
+    }
+
+    @Test fun bothAppsHaveTheSameList() {
+        assertEquals(
+            File("src/main/assets/resorts.tsv").readText(Charsets.UTF_8),
+            File("../ios/Sources/SkiLogKit/Resources/resorts.tsv").readText(Charsets.UTF_8),
+        )
+    }
+
     @Test fun crystalMountainInWashingtonIsNotTheOneInBritishColumbia() {
         val m = real.nearest(46.93, -121.48)!!
         assertEquals("United States", m.country)
