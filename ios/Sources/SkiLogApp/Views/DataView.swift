@@ -22,39 +22,42 @@ public struct DataView: View {
 
     private var todayStamp: String {
         let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "yyyy-MM-dd"
         return df.string(from: Date())
     }
 
     public var body: some View {
         let u = appState.unitSystem
+        let repository = appState.repository
 
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                if let job = appState.job { JobRow(job) }
                 SectionTitle("Export")
-                exportCard("Full backup (.zip)", body: "Every ski day with its GPS track, your mountains and settings. Best for moving to a new device.") {
-                    exportFile(name: "skilog-backup-\(todayStamp).zip") {
-                        try DataManager.makeBackupZip(repository: appState.repository)
+                exportCard("Full backup (.zip)", body: "Every ski day with its GPS track, your mountains and settings, for this app and the Android one. Photos are not in it.") {
+                    exportFile(name: BackupNames.forDate()) {
+                        try DataManager.makeBackupZip(repository: repository)
                     }
                 }
                 exportCard("All days as GPX files (.zip)", body: "One standard GPX track per day. Opens in Google Earth, Strava, Garmin Connect, Slopes and most other apps.") {
                     exportFile(name: "skilog-gpx-\(todayStamp).zip") {
-                        try DataManager.makeAllGpxZip(repository: appState.repository)
+                        try DataManager.makeAllGpxZip(repository: repository)
                     }
                 }
                 exportCard("Days as CSV", body: "One row per ski day, in \(u.label.lowercased()) units. Opens in Excel, Numbers, or Google Sheets.") {
                     exportFile(name: "skilog-days-\(todayStamp).csv") {
-                        DataManager.daysCsv(repository: appState.repository, units: u)
+                        DataManager.daysCsv(repository: repository, units: u)
                     }
                 }
                 exportCard("Runs and lifts as CSV", body: "One row per run or lift: time, distance, vertical, speeds and slope.") {
                     exportFile(name: "skilog-runs-\(todayStamp).csv") {
-                        DataManager.runsCsv(repository: appState.repository, units: u)
+                        DataManager.runsCsv(repository: repository, units: u)
                     }
                 }
                 exportCard("Fast laps as CSV", body: "One row per fast lap: time, splits, speeds, slope, peak G and GPS rate.") {
                     exportFile(name: "skilog-laps-\(todayStamp).csv") {
-                        DataManager.lapsCsv(repository: appState.repository, units: u)
+                        DataManager.lapsCsv(repository: repository, units: u)
                     }
                 }
                 Text("To export a single day as GPX, open it and use the ··· menu.")
@@ -78,10 +81,15 @@ public struct DataView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .disabled(appState.job != nil)
 
                 SectionTitle("Danger zone")
                 Button {
-                    confirmErase = true
+                    if appState.tracker.isActive || appState.tracker.status == .interrupted {
+                        showAlert(title: "A day is being recorded", body: "Finish it first.")
+                    } else {
+                        confirmErase = true
+                    }
                 } label: {
                     Label("Erase all data", systemImage: "trash")
                         .font(.system(size: 15, weight: .semibold))
@@ -91,6 +99,7 @@ public struct DataView: View {
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(p.error.opacity(0.6), lineWidth: 1.2))
                 }
                 .buttonStyle(.plain)
+                .disabled(appState.job != nil)
                 .padding(.bottom, 24)
             }
             .padding(.horizontal, 16)
@@ -116,12 +125,15 @@ public struct DataView: View {
                 showingModeDialog = true
             }
         }
-        .confirmationDialog("Import \(pendingImportURLs.count) file(s)", isPresented: $showingModeDialog, titleVisibility: .visible) {
+        .confirmationDialog(pendingImportURLs.count == 1 ? "Import 1 file" : "Import \(pendingImportURLs.count) files", isPresented: $showingModeDialog, titleVisibility: .visible) {
             Button("Add to what's here (Merge — safe)") { runImport(mode: .merge) }
-            Button("Replace everything (Restore backup)", role: .destructive) { runImport(mode: .replace) }
+            // Only one backup can take the place of everything.
+            if pendingImportURLs.count == 1, pendingImportURLs[0].pathExtension.lowercased() == "zip" {
+                Button("Replace everything (Restore backup)", role: .destructive) { runImport(mode: .replace) }
+            }
             Button("Cancel", role: .cancel) { pendingImportURLs = [] }
         } message: {
-            Text("For a SkiLog backup, choose whether to merge or replace existing data. GPX and .skiz files are always added.")
+            Text("Days that are here already are left as they are. Replacing only works with a SkiLog backup.")
         }
         .alert(alertTitle, isPresented: $showingAlert) {
             Button("OK", role: .cancel) {}
@@ -135,7 +147,7 @@ public struct DataView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This permanently deletes every ski day, track, fast lap, and custom mountain from this device.")
+            Text("This permanently deletes every ski day, track, fast lap, photo and custom mountain from this phone.")
         }
     }
 
@@ -162,41 +174,67 @@ public struct DataView: View {
         .buttonStyle(.plain)
     }
 
-    private func exportFile(name: String, build: () throws -> Data) {
-        do {
-            let data = try build()
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-            try data.write(to: url, options: .atomic)
-            shareURL = url
-        } catch {
-            showAlert(title: "Export failed", body: error.localizedDescription)
+    private func exportFile(name: String, build: @escaping () throws -> Data) {
+        Task {
+            do {
+                shareURL = try await appState.run("Getting \(name) ready…") {
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                    try build().write(to: url, options: .atomic)
+                    return url
+                }
+            } catch {
+                showAlert(title: "Export failed", body: error.localizedDescription)
+            }
         }
     }
 
     private func runImport(mode: ImportMode) {
         let urls = pendingImportURLs
         pendingImportURLs = []
-        var added = 0, skipped = 0
-        var warnings: [String] = []
-        for url in urls {
-            let secured = url.startAccessingSecurityScopedResource()
-            defer { if secured { url.stopAccessingSecurityScopedResource() } }
+        if mode == .replace, appState.tracker.isActive || appState.tracker.status == .interrupted {
+            showAlert(title: "A day is being recorded", body: "Finish it before you replace everything.")
+            return
+        }
+        Task {
             do {
-                let data = try Data(contentsOf: url)
-                let rep = try DataManager.importData(data, fileName: url.lastPathComponent, mode: mode, repository: appState.repository)
-                added += rep.added; skipped += rep.skipped; warnings.append(contentsOf: rep.warnings)
+                let report = try await appState.importFiles(urls, mode: mode)
+                showAlert(title: report.added > 0 ? "Import complete" : "Nothing new", body: report.text)
             } catch {
-                warnings.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                showAlert(title: "Import failed", body: error.localizedDescription)
             }
         }
-        appState.refresh()
-        let rep = ImportReport(added: added, skipped: skipped, warnings: warnings)
-        showAlert(title: "Import complete", body: rep.summary + (warnings.isEmpty ? "" : "\n\n" + warnings.prefix(3).joined(separator: "\n")))
     }
 
     private func showAlert(title: String, body: String) {
         alertTitle = title
         alertBody = body
         showingAlert = true
+    }
+}
+
+extension ImportReport {
+    /// The summary with the first few warnings.
+    var text: String {
+        let more = warnings.count - 3
+        return ([summary] + warnings.prefix(3) + (more > 0 ? ["And \(more) more."] : [])).joined(separator: "\n\n")
+    }
+}
+
+/// What is running right now.
+struct JobRow: View {
+    @Environment(\.skiPalette) private var p
+    let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(p.onSurface)
+        }
+        .padding(.top, 8)
+        .accessibilityElement(children: .combine)
     }
 }

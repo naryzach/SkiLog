@@ -37,6 +37,11 @@ public final class TerrainTileStore: ObservableObject {
     public init(baseDirectory: URL = SkiLogRepository.defaultLocation()) {
         self.tilesBaseDir = baseDirectory.appendingPathComponent("tiles", isDirectory: true)
         try? FileManager.default.createDirectory(at: tilesBaseDir, withIntermediateDirectories: true)
+        // Map pictures can be loaded again, so they need no room in the phone's backup.
+        var folder = tilesBaseDir
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 12
         config.timeoutIntervalForResource = 25
@@ -115,7 +120,7 @@ public final class TerrainTileStore: ObservableObject {
             self.lock.lock()
             self.pending.remove(key)
             if let img {
-                let cost = Int(img.size.width * img.size.height * 4)
+                let cost = (img.cgImage?.width ?? 256) * (img.cgImage?.height ?? 256) * 4
                 self.memoryCache.setObject(img, forKey: key as NSString, cost: cost)
                 self.failedAt.removeValue(forKey: key)
                 self.lock.unlock()
@@ -190,7 +195,10 @@ public final class TerrainTileStore: ObservableObject {
             async let pistesTask = rawTile("https://tiles.opensnowmap.org/pistes/\(z)/\(x)/\(y).png")
             guard let topo = await topoTask else { return nil }
             let pistes = await pistesTask
-            let renderer = UIGraphicsImageRenderer(size: CGSize(width: Self.tilePx, height: Self.tilePx))
+            // The tiles have one pixel per point. At the screen's own scale each would take nine times the room.
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: Self.tilePx, height: Self.tilePx), format: format)
             let composited = renderer.image { _ in
                 topo.draw(in: CGRect(x: 0, y: 0, width: Self.tilePx, height: Self.tilePx))
                 pistes.image?.draw(in: CGRect(x: 0, y: 0, width: Self.tilePx, height: Self.tilePx))
@@ -205,21 +213,34 @@ public final class TerrainTileStore: ObservableObject {
     public func prefetchMountain(_ m: Mountain) async -> Bool {
         let dLat = m.radiusM / Geo.metersPerDegreeLat
         let dLon = m.radiusM / max(1000.0, Geo.metersPerDegreeLon(lat: m.lat))
-        var failures = 0
+        var missing: [(style: TerrainStyle, z: Int, x: Int, y: Int)] = []
         for z in Self.prefetchZooms {
             let minX = TileMath.lonToTileX(lon: m.lon - dLon, z: z)
             let maxX = TileMath.lonToTileX(lon: m.lon + dLon, z: z)
             let minY = TileMath.latToTileY(lat: m.lat + dLat, z: z)
             let maxY = TileMath.latToTileY(lat: m.lat - dLat, z: z)
+            guard minX <= maxX, minY <= maxY else { continue }
+            // The trails are drawn on the topo tile, which is kept on the way.
             for ty in minY...maxY {
-                for tx in minX...maxX {
-                    if Task.isCancelled { return false }
-                    for style in [TerrainStyle.topo, TerrainStyle.trails] {
-                        if FileManager.default.fileExists(atPath: tileFile(style, z, tx, ty).path) { continue }
-                        let img = await fetchTile(style: style, z: z, x: tx, y: ty, allowNetwork: true)
-                        if img == nil { failures += 1 }
+                for tx in minX...maxX where !FileManager.default.fileExists(atPath: tileFile(.trails, z, tx, ty).path) {
+                    missing.append((.trails, z, tx, ty))
+                }
+            }
+        }
+        var failures = 0
+        // A few at a time, to go easy on the map servers.
+        for start in stride(from: 0, to: missing.count, by: 4) {
+            if Task.isCancelled { return false }
+            failures += await withTaskGroup(of: Bool.self) { group in
+                for tile in missing[start..<min(start + 4, missing.count)] {
+                    group.addTask {
+                        _ = await self.fetchTile(style: tile.style, z: tile.z, x: tile.x, y: tile.y, allowNetwork: true)
+                        return FileManager.default.fileExists(atPath: self.tileFile(tile.style, tile.z, tile.x, tile.y).path)
                     }
                 }
+                var failed = 0
+                for await isThere in group where !isThere { failed += 1 }
+                return failed
             }
         }
         if failures == 0 {

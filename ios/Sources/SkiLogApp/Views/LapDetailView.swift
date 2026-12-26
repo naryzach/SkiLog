@@ -26,6 +26,38 @@ public struct LapDetailView: View {
     @State private var openedDayId: String? = nil
     @State private var openedLapId: Int64? = nil
 
+    /// The two laps to draw and compare. Reading and measuring them takes too long to do for each redraw.
+    private struct Measured {
+        var track: Track?
+        var refTrack: Track?
+        var profile: LapProfile?
+        var refProfile: LapProfile?
+    }
+
+    private struct MeasuredKey: Equatable {
+        let lap: SkiLap
+        let ref: SkiLap?
+        let sensitivity: Sensitivity
+    }
+
+    @State private var measured = Memo<MeasuredKey, Measured>()
+
+    private func measure(_ l: SkiLap, _ ref: SkiLap?) -> Measured {
+        measured(MeasuredKey(lap: l, ref: ref, sensitivity: appState.settings.sensitivity)) {
+            let cfg = SegmenterConfig.forSensitivity(appState.settings.sensitivity)
+            func one(_ lap: SkiLap) -> (Track?, LapProfile?) {
+                guard let track = appState.repository.loadTrack(for: lap.sessionId) else { return (nil, nil) }
+                return (
+                    track.trimmedTo(fromMs: lap.startTimeMs, toMs: lap.endTimeMs),
+                    Laps.profile(track: track, startMs: lap.startTimeMs, endMs: lap.endTimeMs, cfg: cfg)
+                )
+            }
+            let mine = one(l)
+            let theirs = ref.map(one)
+            return Measured(track: mine.0, refTrack: theirs?.0, profile: mine.1, refProfile: theirs?.1)
+        }
+    }
+
     public init(lapId: Int64) {
         self.lapId = lapId
     }
@@ -50,15 +82,11 @@ public struct LapDetailView: View {
                 return candidates.first
             }()
 
-            let track = appState.repository.loadTrack(for: l.sessionId)
-            let lapTrack = track?.trimmedTo(fromMs: l.startTimeMs, toMs: l.endTimeMs)
-            let refTrack = ref.flatMap { r in appState.repository.loadTrack(for: r.sessionId)?.trimmedTo(fromMs: r.startTimeMs, toMs: r.endTimeMs) }
-
-            let cfg = SegmenterConfig.forSensitivity(appState.settings.sensitivity)
-            let profile = track.flatMap { Laps.profile(track: $0, startMs: l.startTimeMs, endMs: l.endTimeMs, cfg: cfg) }
-            let refProfile = ref.flatMap { r in
-                appState.repository.loadTrack(for: r.sessionId).flatMap { Laps.profile(track: $0, startMs: r.startTimeMs, endMs: r.endTimeMs, cfg: cfg) }
-            }
+            let both = measure(l, ref)
+            let lapTrack = both.track
+            let refTrack = both.refTrack
+            let profile = both.profile
+            let refProfile = both.refProfile
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -68,6 +96,8 @@ public struct LapDetailView: View {
                             Text(Units.lapTime(ms: l.durationMs))
                                 .font(.system(size: 62, weight: .black).monospacedDigit())
                                 .foregroundColor(p.onPrimaryContainer)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.5)
 
                             if field <= 1 || rank == nil {
                                 Pill("First lap on this course", color: p.onPrimaryContainer)
@@ -248,6 +278,7 @@ public struct LapDetailView: View {
                     ShareLink(item: lapSummary(l, rank: rank, field: field, units: u)) {
                         Image(systemName: "square.and.arrow.up")
                     }
+                    .accessibilityLabel("Share")
                     Menu {
                         Button {
                             draftCourseName = course?.laps.first(where: { !$0.name.isEmpty })?.name ?? ""
@@ -276,6 +307,7 @@ public struct LapDetailView: View {
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
+                    .accessibilityLabel("More")
                 }
             }
             .compatNavigationDestination(item: $openedDayId) { did in DayDetailView(sessionId: did) }

@@ -43,5 +43,14 @@ public struct MainTabView: View {
                 .tag(3)
         }
         .tint(p.primary)
+        .alert(
+            appState.dataProblem?.title ?? "",
+            isPresented: Binding(get: { appState.dataProblem != nil }, set: { if !$0 { appState.dataProblem = nil } }),
+            presenting: appState.dataProblem
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { problem in
+            Text(problem.message)
+        }
     }
 }

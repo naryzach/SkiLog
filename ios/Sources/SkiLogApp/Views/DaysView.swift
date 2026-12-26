@@ -25,8 +25,10 @@ public struct DaysView: View {
         let u = appState.unitSystem
         let allSessions = appState.sessions.filter(\.isFinished)
         let mountains = SeasonAnalytics.byMountain(appState.days)
+        // The chosen mountain may be gone since, and then there is no button left to choose another.
+        let chosenKey = mountains.count > 1 && mountains.contains { $0.key == selectedMountainKey } ? selectedMountainKey : nil
         let filtered = allSessions.filter { s in
-            guard let mKey = selectedMountainKey else { return true }
+            guard let mKey = chosenKey else { return true }
             let key = s.mountainKey.isEmpty ? SeasonAnalytics.unknownMountainKey : s.mountainKey
             return key == mKey
         }
@@ -40,6 +42,7 @@ public struct DaysView: View {
         NavigationStack {
             ZStack(alignment: .bottom) {
                 VStack(spacing: 0) {
+                    if let job = appState.job { JobRow(job).padding(.bottom, 8) }
                     if allSessions.isEmpty {
                         EmptyStateView(
                             icon: "calendar",
@@ -51,11 +54,11 @@ public struct DaysView: View {
                         if mountains.count > 1 {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
-                                    FilterChipButton("All mountains", selected: selectedMountainKey == nil) {
+                                    FilterChipButton("All mountains", selected: chosenKey == nil) {
                                         selectedMountainKey = nil
                                     }
                                     ForEach(mountains) { m in
-                                        FilterChipButton(m.name, selected: selectedMountainKey == m.key) {
+                                        FilterChipButton(m.name, selected: chosenKey == m.key) {
                                             selectedMountainKey = (selectedMountainKey == m.key) ? nil : m.key
                                         }
                                     }
@@ -121,7 +124,8 @@ public struct DaysView: View {
                                 }
                             }
                             .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(p.primary)
+                            .foregroundColor(p.inverseOnSurface)
+                            .underline()
                         }
                         Button {
                             withAnimation {
@@ -132,10 +136,13 @@ public struct DaysView: View {
                             Image(systemName: "xmark")
                                 .font(.system(size: 12, weight: .bold))
                                 .foregroundColor(p.inverseOnSurface.opacity(0.75))
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("Close")
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 8)
                     .background(p.inverseSurface)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .padding(.horizontal, 16)
@@ -176,6 +183,7 @@ public struct DaysView: View {
                             Image(systemName: "square.and.arrow.down")
                         }
                         .accessibilityLabel("Import days")
+                        .disabled(appState.job != nil)
                     }
                 }
             }
@@ -241,25 +249,13 @@ public struct DaysView: View {
         case .failure(let err):
             importMessage = err.localizedDescription
         case .success(let urls):
-            var totalAdded = 0
-            var totalSkipped = 0
-            var errors: [String] = []
-            for url in urls {
-                let secured = url.startAccessingSecurityScopedResource()
-                defer { if secured { url.stopAccessingSecurityScopedResource() } }
+            Task {
                 do {
-                    let data = try Data(contentsOf: url)
-                    let report = try DataManager.importData(data, fileName: url.lastPathComponent, mode: .merge, repository: appState.repository)
-                    totalAdded += report.added
-                    totalSkipped += report.skipped
-                    errors.append(contentsOf: report.warnings)
+                    importMessage = try await appState.importFiles(urls, mode: .merge).text
                 } catch {
-                    errors.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                    importMessage = error.localizedDescription
                 }
             }
-            appState.refresh()
-            let report = ImportReport(added: totalAdded, skipped: totalSkipped, warnings: errors)
-            importMessage = report.summary + (errors.isEmpty ? "" : "\n\n" + errors.prefix(3).joined(separator: "\n"))
         }
     }
 }
@@ -297,6 +293,7 @@ public struct DayRowCard: View {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 18, weight: .bold))
                                 .foregroundColor(p.onPrimary)
+                                .accessibilityHidden(true)
                         } else {
                             Text(Fmt.dayOfMonth(session.startTime, timeZone: session.timeZone))
                                 .font(.system(size: 20, weight: .bold).monospacedDigit())
@@ -346,5 +343,6 @@ public struct DayRowCard: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

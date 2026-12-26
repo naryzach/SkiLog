@@ -45,10 +45,50 @@ public struct SegmentDetailSheet: View {
         self._showSpeedProfile = State(initialValue: segment.type == .run)
     }
 
-    private var segTrack: Track? {
-        guard let track, !track.isEmpty else { return nil }
-        let trimmed = track.trimmedTo(fromMs: segment.startTimeMs, toMs: segment.endTimeMs)
-        return trimmed.count >= 2 ? trimmed : nil
+    /// The points of this stretch, ready to draw. Working them out takes too long to do for each redraw.
+    private struct Drawing {
+        let track: Track
+        let line: MapLine
+        let bounds: TerrainBounds
+    }
+
+    private struct DrawingKey: Equatable {
+        let segment: SkiSegment
+        let hasTrack: Bool
+        let palette: SkiLogPalette
+    }
+
+    private struct SeriesKey: Equatable {
+        let segment: SkiSegment
+        let hasTrack: Bool
+        let speed: Bool
+        let units: UnitSystem
+    }
+
+    @State private var drawing = Memo<DrawingKey, Drawing?>()
+    @State private var series = Memo<SeriesKey, ProfileSeries>()
+
+    private func draw(_ color: Color) -> Drawing? {
+        drawing(DrawingKey(segment: segment, hasTrack: track != nil, palette: p)) {
+            guard let t = track?.trimmedTo(fromMs: segment.startTimeMs, toMs: segment.endTimeMs), t.count >= 2 else { return nil }
+            let speeds = segment.type == .run ? Profiles.rawSpeeds(track: t) : nil
+            var idx = Array(Swift.stride(from: 0, to: t.count, by: max(1, t.count / 300)))
+            if idx.last != t.count - 1 { idx.append(t.count - 1) }
+            let line = MapLine(
+                lat: idx.map { t.lat[$0] },
+                lon: idx.map { t.lon[$0] },
+                color: color,
+                id: 0,
+                dashed: segment.type == .lift || segment.type == .climb,
+                widthPt: 4.0,
+                speeds: speeds.map { sp in idx.map { sp[$0].isNaN ? 0.0 : sp[$0] } }
+            )
+            let bounds = TerrainBounds.overview(
+                minLat: t.lat.min() ?? 0, maxLat: t.lat.max() ?? 0,
+                minLon: t.lon.min() ?? 0, maxLon: t.lon.max() ?? 0
+            )
+            return Drawing(track: t, line: line, bounds: bounds)
+        }
     }
 
     private var segPhotos: [SkiPhoto] {
@@ -69,7 +109,7 @@ public struct SegmentDetailSheet: View {
         let segColor = p.color(for: segment.type)
         let rideDown = segment.isRideDown
         let isRun = segment.type == .run
-        let sTrack = segTrack
+        let drawn = draw(segColor)
 
         NavigationStack {
             ScrollView {
@@ -88,37 +128,18 @@ public struct SegmentDetailSheet: View {
                     }
 
                     // Map
-                    if let t = sTrack {
-                        let speeds = isRun ? Profiles.rawSpeeds(track: t) : nil
-                        let strideVal = max(1, t.count / 300)
-                        let idx: [Int] = {
-                            var arr = Array(Swift.stride(from: 0, to: t.count, by: strideVal))
-                            if arr.last != t.count - 1 { arr.append(t.count - 1) }
-                            return arr
-                        }()
-                        let line = MapLine(
-                            lat: idx.map { t.lat[$0] },
-                            lon: idx.map { t.lon[$0] },
-                            color: segColor,
-                            id: 0,
-                            dashed: segment.type == .lift || segment.type == .climb,
-                            widthPt: 4.0,
-                            speeds: speeds.map { sp in idx.map { sp[$0].isNaN ? 0.0 : sp[$0] } }
-                        )
+                    if let drawn {
+                        let t = drawn.track
                         let markers = [
                             MapMarker(lat: t.lat.first!, lon: t.lon.first!, color: p.mapStart),
                             MapMarker(lat: t.lat.last!, lon: t.lon.last!, color: p.mapEnd)
                         ]
-                        let bounds = TerrainBounds.overview(
-                            minLat: t.lat.min() ?? 0, maxLat: t.lat.max() ?? 0,
-                            minLon: t.lon.min() ?? 0, maxLon: t.lon.max() ?? 0
-                        )
                         let cursorLoc: (Double, Double)? = scrubTimeMs.flatMap { at in
                             PhotoGeo.interpolateAt(track: t, timeMs: at).map { ($0.lat, $0.lon) }
                         }
 
                         TrackMapView(
-                            lines: [line],
+                            lines: [drawn.line],
                             tileStore: tileStore,
                             height: 240,
                             markers: markers,
@@ -131,7 +152,7 @@ public struct SegmentDetailSheet: View {
                             cursorLocation: cursorLoc,
                             colorBySpeed: isRun,
                             topSpeed: max(segment.maxSpeed, 8.0),
-                            terrainBounds: bounds,
+                            terrainBounds: drawn.bounds,
                             terrainStyle: terrainStyle,
                             onStyleChange: { terrainStyle = $0 },
                             units: units
@@ -168,10 +189,12 @@ public struct SegmentDetailSheet: View {
                         .foregroundColor(p.onSurfaceVariant)
 
                     // Interactive Speed / Altitude Profile synced to map scrub dot
-                    if let t = sTrack, t.count >= 3 {
-                        let series = showSpeedProfile
-                            ? Profiles.speed(track: t) { Units.speedValue(mps: $0, system: units) }
-                            : Profiles.altitude(track: t) { Units.heightValue(m: $0, system: units) }
+                    if let t = drawn?.track, t.count >= 3 {
+                        let series = series(SeriesKey(segment: segment, hasTrack: true, speed: showSpeedProfile, units: units)) {
+                            showSpeedProfile
+                                ? Profiles.speed(track: t) { Units.speedValue(mps: $0, system: units) }
+                                : Profiles.altitude(track: t) { Units.heightValue(m: $0, system: units) }
+                        }
 
                         HStack {
                             Text("Profile")

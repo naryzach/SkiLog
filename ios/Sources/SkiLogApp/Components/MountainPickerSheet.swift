@@ -35,45 +35,40 @@ public struct MountainPickerSheet: View {
         self.onPick = onPick
     }
 
-    private var results: [Mountain] {
-        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return catalog.search(query: query, limit: 50)
-        }
+    private var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// What to show, and what to call it.
+    private var results: (title: String, mountains: [Mountain]) {
+        if isSearching { return ("Matches", catalog.search(query: query, limit: 50)) }
         if let lat = nearLat, let lon = nearLon {
             let nearby = catalog.closest(lat: lat, lon: lon, count: 10, maxM: 120_000.0).map(\.0)
-            if !nearby.isEmpty { return nearby }
+            if !nearby.isEmpty { return ("Closest to this place", nearby) }
         }
-        return Array(catalog.all.prefix(30))
+        return ("Ski areas. Search to find yours.", Array(catalog.all.prefix(30)))
     }
 
     public var body: some View {
+        let results = results
         NavigationStack {
             List {
-                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && nearLat != nil && nearLon != nil {
-                    Section("Closest to your location") {
-                        rows
+                Section(results.title) {
+                    if results.mountains.isEmpty {
+                        Text("Nothing called that.")
+                            .foregroundColor(p.onSurfaceVariant)
                     }
-                } else {
-                    Section(query.isEmpty ? "Ski areas (\(catalog.all.count))" : "Matches") {
-                        if results.isEmpty {
-                            Text("Nothing called that.")
-                                .foregroundColor(p.onSurfaceVariant)
-                        } else {
-                            rows
-                        }
-                    }
+                    rows(results.mountains)
                 }
 
-                if let lat = nearLat, let lon = nearLon, onAddCustom != nil {
+                if nearLat != nil, nearLon != nil, onAddCustom != nil {
                     Section {
                         Button {
+                            customName = isSearching ? query.trimmingCharacters(in: .whitespacesAndNewlines) : ""
                             addingCustom = true
                         } label: {
                             Label("Not listed? Add a mountain here", systemImage: "plus.circle.fill")
                                 .foregroundColor(p.primary)
                         }
                     }
-                    .onAppear { _ = (lat, lon) }
                 }
 
                 if allowNone {
@@ -97,12 +92,13 @@ public struct MountainPickerSheet: View {
             .alert("Add a mountain here", isPresented: $addingCustom) {
                 TextField("Mountain name", text: $customName)
                 Button("Add") {
-                    if let lat = nearLat, let lon = nearLon, !customName.trimmingCharacters(in: .whitespaces).isEmpty, let add = onAddCustom {
-                        let m = add(customName, lat, lon)
+                    if let lat = nearLat, let lon = nearLon, let add = onAddCustom {
+                        let m = add(customName.trimmingCharacters(in: .whitespacesAndNewlines), lat, lon)
                         onPick(m)
                         dismiss()
                     }
                 }
+                .disabled(customName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Saved at this spot; any day you ski within 5 km will match it automatically.")
@@ -110,9 +106,8 @@ public struct MountainPickerSheet: View {
         }
     }
 
-    @ViewBuilder
-    private var rows: some View {
-        ForEach(results) { m in
+    private func rows(_ mountains: [Mountain]) -> some View {
+        ForEach(mountains) { m in
             Button {
                 onPick(m)
                 dismiss()

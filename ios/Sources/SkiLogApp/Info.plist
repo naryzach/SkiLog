@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- What can't be set in the build settings. Xcode adds the rest. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SkiLog connects to your home server to save and restore your backups.</string>
+	<!-- Home servers often have a certificate that they made themselves. iOS refuses those for names such as nas.example.com,
+	     even after the user has compared the fingerprint and trusts it. The app itself takes https addresses only,
+	     and checks every certificate: by the usual rules, or against that fingerprint. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

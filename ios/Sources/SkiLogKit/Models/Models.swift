@@ -128,12 +128,24 @@ public enum Units {
         return String(format: "%@%.2f s", sign, s)
     }
 
-    public static func num(_ value: Double, decimals: Int) -> String {
-        let safe = value.isFinite ? value : 0.0
+    private static let formatters = (0...3).map(makeFormatter)
+
+    private static func makeFormatter(decimals: Int) -> NumberFormatter {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         formatter.minimumFractionDigits = decimals
         formatter.maximumFractionDigits = decimals
+        return formatter
+    }
+
+    /// Making a formatter is slow and the live screen needs dozens every second. Reading from one is thread safe.
+    private static func numberFormatter(decimals: Int) -> NumberFormatter {
+        formatters.indices.contains(decimals) ? formatters[decimals] : makeFormatter(decimals: decimals)
+    }
+
+    public static func num(_ value: Double, decimals: Int) -> String {
+        let safe = value.isFinite ? value : 0.0
+        let formatter = numberFormatter(decimals: decimals)
         let rounded = decimals == 0 ? safe.rounded() : safe
         return formatter.string(from: NSNumber(value: rounded)) ?? String(format: "%.\(decimals)f", rounded)
     }
@@ -375,6 +387,7 @@ public struct BackupSettings: Codable, Equatable, Sendable {
     public var folderLabel: String
     public var webDavUrl: String
     public var webDavUser: String
+    /// Only read, to move the password of an earlier version into the keychain. It is never written here any more.
     public var webDavPassword: String
     public var webDavFolder: String
     public var auto: AutoBackup
@@ -383,6 +396,12 @@ public struct BackupSettings: Codable, Equatable, Sendable {
     public var lastBackupAt: Int64
     public var lastBackupOk: Bool
     public var lastBackupMessage: String
+    /// Keeps the permission for the chosen folder. A plain path stops working when the app is started again.
+    public var folderBookmark: Data?
+    /// The one certificate the user looked at and accepted, for a server with a self-made certificate.
+    public var trustedCertSha256: String = ""
+    /// What the last good backup contained, so that an automatic one is skipped when nothing changed.
+    public var lastFingerprint: String = ""
 
     public init(
         target: BackupTarget = .none,
@@ -417,9 +436,72 @@ public struct BackupSettings: Codable, Equatable, Sendable {
     public var isConfigured: Bool {
         switch target {
         case .none: return false
-        case .folder: return !folderPath.isEmpty
+        case .folder: return !folderPath.isEmpty || folderBookmark != nil
         case .webdav: return !webDavUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
+    }
+}
+
+// MARK: - Reading saved settings
+
+public extension AppSettings {
+    /// Reads what it can: a missing or unknown value falls back to the default instead of losing everything else.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppSettings()
+        self.init(
+            units: c.value(.units, or: d.units),
+            theme: c.value(.theme, or: d.theme),
+            sport: c.value(.sport, or: d.sport),
+            seasonStartMonth: c.value(.seasonStartMonth, or: d.seasonStartMonth),
+            goalVerticalM: c.value(.goalVerticalM, or: d.goalVerticalM),
+            goalDays: c.value(.goalDays, or: d.goalDays),
+            sensitivity: c.value(.sensitivity, or: d.sensitivity),
+            gpsIntervalSec: c.value(.gpsIntervalSec, or: d.gpsIntervalSec),
+            onlineMountainLookup: c.value(.onlineMountainLookup, or: d.onlineMountainLookup),
+            autoStop: c.value(.autoStop, or: d.autoStop),
+            autoStopMinutes: c.value(.autoStopMinutes, or: d.autoStopMinutes),
+            keepScreenOn: c.value(.keepScreenOn, or: d.keepScreenOn),
+            lapAutoStart: c.value(.lapAutoStart, or: d.lapAutoStart),
+            lapAutoEnd: c.value(.lapAutoEnd, or: d.lapAutoEnd),
+            lapVibrate: c.value(.lapVibrate, or: d.lapVibrate),
+            lapSensors: c.value(.lapSensors, or: d.lapSensors)
+        )
+        limitToRanges()
+    }
+
+    /// Keeps every number inside what the app can work with.
+    mutating func limitToRanges() {
+        seasonStartMonth = min(12, max(1, seasonStartMonth))
+        goalVerticalM = goalVerticalM.isFinite ? min(10_000_000, max(0, goalVerticalM)) : 0
+        goalDays = min(366, max(0, goalDays))
+        gpsIntervalSec = min(10, max(1, gpsIntervalSec))
+        autoStopMinutes = min(600, max(15, autoStopMinutes))
+    }
+}
+
+public extension BackupSettings {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = BackupSettings()
+        self.init(
+            target: c.value(.target, or: d.target),
+            folderPath: c.value(.folderPath, or: d.folderPath),
+            folderLabel: c.value(.folderLabel, or: d.folderLabel),
+            webDavUrl: c.value(.webDavUrl, or: d.webDavUrl),
+            webDavUser: c.value(.webDavUser, or: d.webDavUser),
+            webDavPassword: c.value(.webDavPassword, or: d.webDavPassword),
+            webDavFolder: c.value(.webDavFolder, or: d.webDavFolder),
+            auto: c.value(.auto, or: d.auto),
+            wifiOnly: c.value(.wifiOnly, or: d.wifiOnly),
+            keepLast: min(50, max(1, c.value(.keepLast, or: d.keepLast))),
+            lastBackupAt: c.value(.lastBackupAt, or: d.lastBackupAt),
+            lastBackupOk: c.value(.lastBackupOk, or: d.lastBackupOk),
+            lastBackupMessage: c.value(.lastBackupMessage, or: d.lastBackupMessage)
+        )
+        folderBookmark = c.optional(.folderBookmark)
+        trustedCertSha256 = c.value(.trustedCertSha256, or: "")
+        lastFingerprint = c.value(.lastFingerprint, or: "")
     }
 }
 
@@ -524,6 +606,32 @@ public struct SessionStats: Codable, Equatable, Sendable {
         self.biggestDropM = biggestDropM
         self.steepestDeg = steepestDeg
         self.trackDistanceM = trackDistanceM
+    }
+}
+
+public extension SessionStats {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            runCount: c.value(.runCount, or: 0),
+            liftCount: c.value(.liftCount, or: 0),
+            climbCount: c.value(.climbCount, or: 0),
+            distanceM: c.value(.distanceM, or: 0),
+            verticalM: c.value(.verticalM, or: 0),
+            liftVerticalM: c.value(.liftVerticalM, or: 0),
+            topSpeed: c.value(.topSpeed, or: 0),
+            avgSpeed: c.value(.avgSpeed, or: 0),
+            maxAlt: c.value(.maxAlt, or: 0),
+            minAlt: c.value(.minAlt, or: 0),
+            runMs: c.value(.runMs, or: 0),
+            liftMs: c.value(.liftMs, or: 0),
+            restMs: c.value(.restMs, or: 0),
+            elapsedMs: c.value(.elapsedMs, or: 0),
+            longestRunM: c.value(.longestRunM, or: 0),
+            biggestDropM: c.value(.biggestDropM, or: 0),
+            steepestDeg: c.value(.steepestDeg, or: 0),
+            trackDistanceM: c.value(.trackDistanceM, or: 0)
+        )
     }
 }
 
@@ -775,6 +883,28 @@ public struct SkiSession: Codable, Identifiable, Equatable, Sendable {
         self.batteryEnd = batteryEnd
         self.stats = stats
         self.segments = segments
+    }
+
+    /// Only what a day can't do without must be readable; the rest falls back to "not given".
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(String.self, forKey: .id),
+            startTime: try c.decode(Date.self, forKey: .startTime),
+            endTime: c.optional(.endTime),
+            timeZoneId: c.value(.timeZoneId, or: TimeZone.current.identifier),
+            sport: c.value(.sport, or: Sport.ski.rawValue),
+            title: c.value(.title, or: ""),
+            mountain: c.optional(.mountain),
+            notes: c.value(.notes, or: ""),
+            rating: min(5, max(0, c.value(.rating, or: 0))),
+            conditions: c.value(.conditions, or: ""),
+            source: c.value(.source, or: .recorded),
+            batteryStart: c.value(.batteryStart, or: -1),
+            batteryEnd: c.value(.batteryEnd, or: -1),
+            stats: c.value(.stats, or: SessionStats()),
+            segments: c.optional(.segments, as: Lossy<SkiSegment>.self)?.elements ?? []
+        )
     }
 
     public var startTimeMs: Int64 { Int64((startTime.timeIntervalSince1970 * 1000.0).rounded()) }

@@ -7,9 +7,9 @@ public enum ZipError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidArchive: return "Not a valid ZIP archive."
+        case .invalidArchive: return "That isn't a complete zip file."
         case .unsupportedCompression(let m): return "Unsupported ZIP compression method (\(m))."
-        case .corruptedEntry: return "ZIP entry could not be extracted."
+        case .corruptedEntry: return "The zip file is damaged or incomplete."
         }
     }
 }
@@ -38,8 +38,10 @@ public enum ZipArchive {
 
     public static func crc32(_ data: Data) -> UInt32 {
         var crc: UInt32 = 0xFFFFFFFF
-        for byte in data {
-            crc = crcTable[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8)
+        crcTable.withUnsafeBufferPointer { table in
+            data.withUnsafeBytes { bytes in
+                for byte in bytes { crc = table[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8) }
+            }
         }
         return crc ^ 0xFFFFFFFF
     }
@@ -147,8 +149,9 @@ public enum ZipArchive {
         var pos = cdOffset
 
         for _ in 0..<totalEntries {
-            guard pos + 46 <= n, readUInt32(bytes, pos) == 0x02014B50 else { break }
+            guard pos + 46 <= n, readUInt32(bytes, pos) == 0x02014B50 else { throw ZipError.corruptedEntry }
             let method = readUInt16(bytes, pos + 10)
+            let crc = readUInt32(bytes, pos + 16)
             let compSize = Int(readUInt32(bytes, pos + 20))
             let uncompSize = Int(readUInt32(bytes, pos + 24))
             let nameLen = Int(readUInt16(bytes, pos + 28))
@@ -184,6 +187,8 @@ public enum ZipArchive {
             } else {
                 throw ZipError.unsupportedCompression(method)
             }
+            // A file that was cut off or damaged on its way must not count as a good backup.
+            guard fileData.count == uncompSize, crc32(fileData) == crc else { throw ZipError.corruptedEntry }
             entries.append(ZipEntry(name: name, data: fileData))
         }
 

@@ -69,6 +69,19 @@ public struct Track: Equatable, Sendable {
     }
 
     /// Keeps only the points whose time is within [fromMs, toMs].
+    /// How far and how fast it went from a moment until the end.
+    public func travelled(sinceMs: Int64) -> (distanceM: Double, topSpeed: Double) {
+        var distance = 0.0
+        var top = 0.0
+        var i = count - 1
+        while i >= 0, t[i] >= sinceMs {
+            if speed[i].isFinite { top = max(top, speed[i]) }
+            if i + 1 < count { distance += Geo.distance(lat1: lat[i], lon1: lon[i], lat2: lat[i + 1], lon2: lon[i + 1]) }
+            i -= 1
+        }
+        return (distance, top)
+    }
+
     public func trimmedTo(fromMs: Int64, toMs: Int64) -> Track {
         var a = 0
         while a < count && t[a] < fromMs { a += 1 }
@@ -258,6 +271,20 @@ public enum TrackCodec {
         return head == magic1 || head == magic2
     }
 
+    /// How many points a stored track has. 0 when it can't be read.
+    public static func pointCount(_ data: Data) -> Int { (try? decode(data))?.count ?? 0 }
+
+    /// A whole number of 1/scale steps. A value no GPS can give becomes 0, because converting it would crash.
+    private static func fixed(_ value: Double, _ scale: Double) -> Int64 {
+        let scaled = (value * scale).rounded()
+        return scaled.isFinite && abs(scaled) < 1e15 ? Int64(scaled) : 0
+    }
+
+    /// 0 means "not known", so known values are stored one higher.
+    private static func positive(_ value: Double, _ scale: Double) -> UInt64 {
+        value.isFinite ? UInt64(max(0, fixed(value, scale))) + 1 : 0
+    }
+
     public static func encode(_ track: Track) throws -> Data {
         var raw = Data()
         raw.reserveCapacity(track.count * 12 + 16)
@@ -270,28 +297,28 @@ public enum TrackCodec {
         }
         prev = 0
         for i in 0..<track.count {
-            let v = Int64((track.lat[i] * 1e7).rounded())
+            let v = fixed(track.lat[i], 1e7)
             writeZigZag(v &- prev, to: &raw)
             prev = v
         }
         prev = 0
         for i in 0..<track.count {
-            let v = Int64((track.lon[i] * 1e7).rounded())
+            let v = fixed(track.lon[i], 1e7)
             writeZigZag(v &- prev, to: &raw)
             prev = v
         }
         prev = 0
         for i in 0..<track.count {
-            let v = track.alt[i].isNaN ? altNaN : Int64((track.alt[i] * 100.0).rounded())
+            let v = track.alt[i].isFinite ? fixed(track.alt[i], 100) : altNaN
             writeZigZag(v &- prev, to: &raw)
             prev = v
         }
         for i in 0..<track.count {
-            let v: UInt64 = track.speed[i].isNaN ? 0 : UInt64(max(0, Int64((track.speed[i] * 100.0).rounded()))) + 1
+            let v: UInt64 = positive(track.speed[i], 100)
             writeVarInt(v, to: &raw)
         }
         for i in 0..<track.count {
-            let v: UInt64 = track.acc[i].isNaN ? 0 : UInt64(max(0, Int64((Double(track.acc[i]) * 10.0).rounded()))) + 1
+            let v: UInt64 = positive(Double(track.acc[i]), 10)
             writeVarInt(v, to: &raw)
         }
 
@@ -304,12 +331,12 @@ public enum TrackCodec {
             writeVarInt(UInt64(flags), to: &raw)
             if let bearing {
                 for v in bearing {
-                    writeVarInt(v.isNaN ? 0 : UInt64(max(0, Int64((Double(v) * 10.0).rounded()))) + 1, to: &raw)
+                    writeVarInt(positive(Double(v), 10), to: &raw)
                 }
             }
             if let g {
                 for v in g {
-                    writeVarInt(v.isNaN ? 0 : UInt64(max(0, Int64((Double(v) * 100.0).rounded()))) + 1, to: &raw)
+                    writeVarInt(positive(Double(v), 100), to: &raw)
                 }
             }
             if let sats {

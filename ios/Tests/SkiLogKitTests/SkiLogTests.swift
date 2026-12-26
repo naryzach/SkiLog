@@ -393,6 +393,8 @@ final class SkiLogTests: XCTestCase {
         XCTAssertGreaterThan(resorts.count, 1500, "Expected 1,549 bundled resorts from resorts.tsv")
         let catalog = MountainCatalog(all: resorts)
 
+        XCTAssertEqual(catalog.search(query: " kitzbuhel ").first?.name, "Kitzbühel Alps")
+        XCTAssertTrue(catalog.search(query: "LA FLEGERE").contains { $0.name == "La Flégère" })
         let results = catalog.search(query: "Whistler")
         XCTAssertFalse(results.isEmpty)
 

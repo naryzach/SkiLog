@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
 import Combine
+import Network
+#if canImport(UIKit)
+import UIKit
+#endif
 #if canImport(SkiLogKit)
 import SkiLogKit
 #endif
@@ -11,22 +15,41 @@ public final class AppState: ObservableObject {
     public let photoStore: PhotoStore
     public private(set) var tracker: TrackingManager!
 
+    public let backups: BackupService
+
     @Published public var selectedTab: Int = 0
+    /// Goes up with every change of the data.
     @Published public private(set) var revision: Int = 0
+    /// A backup, import or export that is running. Only one can.
+    @Published public private(set) var job: String? = nil
+    /// A sentence to show once.
+    @Published public var notice: String? = nil
+    /// Something is wrong with the data file.
+    @Published public var dataProblem: DataFile.Problem? = nil
 
     private var cancellables = Set<AnyCancellable>()
 
-    public init(repository: SkiLogRepository = SkiLogRepository(baseDirectory: SkiLogRepository.defaultLocation())) {
+    public init(repository: SkiLogRepository = SkiLogRepository(baseDirectory: SkiLogRepository.defaultLocation(), saveDelay: 0.4)) {
         self.repository = repository
         self.tileStore = TerrainTileStore(baseDirectory: repository.baseDirectory)
         self.photoStore = PhotoStore(photosDirectory: repository.photosDirectory)
+        self.backups = BackupService(repository: repository)
         self.tracker = TrackingManager(
             repository: repository,
             onSessionSaved: { [weak self] _ in
-                DispatchQueue.main.async { self?.refresh() }
+                DispatchQueue.main.async {
+                    self?.refresh()
+                    self?.backUpIfDue()
+                }
             },
             onLapSaved: { [weak self] _ in
                 DispatchQueue.main.async { self?.refresh() }
+            },
+            onDayDropped: { [weak self] reason in
+                DispatchQueue.main.async {
+                    self?.notice = reason
+                    self?.refresh()
+                }
             }
         )
         self.tracker.objectWillChange
@@ -34,7 +57,98 @@ public final class AppState: ObservableObject {
                 DispatchQueue.main.async { self?.objectWillChange.send() }
             }
             .store(in: &cancellables)
+        repository.file.onProblem { [weak self] problem in
+            DispatchQueue.main.async { self?.dataProblem = problem }
+        }
     }
+
+    // MARK: - Coming and going
+
+    public func cameToFront() {
+        tracker.checkNearbyMountain()
+        backUpIfDue()
+    }
+
+    /// iOS may close the app at any time once it is off the screen, so everything has to be on disk by then.
+    public func leftScreen() {
+        tracker.keepWhatIsRecorded()
+        repository.flush()
+    }
+
+    // MARK: - Work that takes a while
+
+    /// Runs beside the screens, and goes on for a while when the app is left.
+    @MainActor
+    public func run<T>(_ title: String, _ work: @escaping () async throws -> T) async throws -> T {
+        guard job == nil else { throw BackupError.failed("Something else is still running. Wait until it is done.") }
+        job = title
+        defer {
+            job = nil
+            refresh()
+        }
+        let task = Task.detached(priority: .userInitiated) { try await work() }
+        #if canImport(UIKit)
+        let more = UIApplication.shared.beginBackgroundTask(withName: title) { task.cancel() }
+        defer { if more != .invalid { UIApplication.shared.endBackgroundTask(more) } }
+        #endif
+        return try await task.value
+    }
+
+    /// Reads days and backups from files. What can't be read ends up in the report's warnings.
+    @MainActor
+    public func importFiles(_ urls: [URL], mode: ImportMode) async throws -> ImportReport {
+        let repository = repository
+        return try await run("Importing…") {
+            var added = 0, skipped = 0
+            var warnings: [String] = []
+            for url in urls {
+                let secured = url.startAccessingSecurityScopedResource()
+                defer { if secured { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let one = try DataManager.importData(
+                        Data(contentsOf: url), fileName: url.lastPathComponent, mode: mode, repository: repository
+                    )
+                    added += one.added
+                    skipped += one.skipped
+                    warnings += one.warnings
+                } catch {
+                    warnings.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+            repository.flush()
+            return ImportReport(added: added, skipped: skipped, warnings: warnings)
+        }
+    }
+
+    /// The automatic backup. What came of it is shown on the backup screen.
+    public func backUpIfDue() {
+        let settings = backupSettings
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        // Not in the middle of a day: the battery and the connection are needed for other things then.
+        guard job == nil, !tracker.isActive,
+              BackupService.isDue(settings, days: sessions.filter(\.isFinished), nowMs: nowMs) else { return }
+        Task { @MainActor in
+            if settings.target == .webdav {
+                let network = await Self.network()
+                guard network.online, !settings.wifiOnly || !network.costsMoney else { return }
+            }
+            _ = try? await run("Backing up…") { [backups] in try await backups.run(onlyIfChanged: true) }
+        }
+    }
+
+    private static func network() async -> (online: Bool, costsMoney: Bool) {
+        await withCheckedContinuation { done in
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { path in
+                monitor.pathUpdateHandler = nil
+                monitor.cancel()
+                done.resume(returning: (path.status == .satisfied, path.isExpensive))
+            }
+            monitor.start(queue: DispatchQueue(label: "SkiLog.network"))
+        }
+    }
+
+    // MARK: - Data
 
     public var sessions: [SkiSession] { repository.sessions }
     public var laps: [SkiLap] { repository.laps }
@@ -45,8 +159,23 @@ public final class AppState: ObservableObject {
     public var catalog: MountainCatalog { repository.catalog }
     public var userMountains: [Mountain] { repository.userMountains }
 
+    // Worked out once per change. The live screen asks for these every second.
+    private var workedOutFor = -1
+    private var knownDays: [DayStat] = []
+    private var knownSeasons: [Season] = []
+    private var knownCourses: [SkiCourse] = []
+
+    private func workOut() {
+        guard workedOutFor != revision else { return }
+        workedOutFor = revision
+        knownDays = sessions.filter(\.isFinished).map { $0.toDayStat() }
+        knownSeasons = SeasonAnalytics.seasonsPresent(knownDays, startMonth: settings.seasonStartMonth)
+        knownCourses = repository.courses()
+    }
+
     public var days: [DayStat] {
-        sessions.filter(\.isFinished).map { $0.toDayStat() }
+        workOut()
+        return knownDays
     }
 
     public var currentSeason: Season {
@@ -54,11 +183,13 @@ public final class AppState: ObservableObject {
     }
 
     public var seasons: [Season] {
-        SeasonAnalytics.seasonsPresent(days, startMonth: settings.seasonStartMonth)
+        workOut()
+        return knownSeasons
     }
 
     public var courses: [SkiCourse] {
-        repository.courses()
+        workOut()
+        return knownCourses
     }
 
     public func daysIn(season: Season? = nil, mountainKey: String? = nil) -> [DayStat] {
@@ -82,7 +213,6 @@ public final class AppState: ObservableObject {
 
     public func refresh() {
         revision += 1
-        objectWillChange.send()
     }
 
     public func updateSettings(_ mutate: (inout AppSettings) -> Void) {
