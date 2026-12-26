@@ -49,6 +49,11 @@ final class ScreensTest: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
     }
 
+    /// The first row in Days. It starts with its date, such as "26, DEC", so it is found on any day.
+    private var newestDay: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label MATCHES %@", "[0-9]{1,2}, [A-Z]{3}, .*")).firstMatch
+    }
+
     private func tap(_ name: String, scroll: Bool = false, line: UInt = #line) {
         tap(button(name), name, scroll: scroll, line: line)
     }
@@ -168,7 +173,7 @@ final class ScreensTest: XCTestCase {
     func testB_Day() {
         tap("Days")
         picture("20-days")
-        tap(button(startingWith: "25"), "the day")
+        tap(newestDay, "the day")
         see("Runs")
         picture("21-day", after: 2)
         app.swipeUp()
@@ -271,7 +276,7 @@ final class ScreensTest: XCTestCase {
         picture("63-dark-satellite", after: 4)
         back()
         tap("Days")
-        tap(button(startingWith: "25"), "the day")
+        tap(newestDay, "the day")
         app.swipeUp()
         picture("64-dark-day", after: 2)
     }
